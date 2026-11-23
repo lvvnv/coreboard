@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="CoreBoard — Geometry Dash top players leaderboards.">
+<link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+<title>{% block title %}CoreBoard{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+<input type="checkbox" id="menutoggle" class="menu-toggle" aria-label="Toggle navigation menu">
+<nav class="row1">
+<a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='favicon.ico') }}" alt="">CoreBoard</a>
+<label class="burger" for="menutoggle" aria-hidden="true"><span class="bars"><span></span><span></span><span></span></span></label>
+<div class="chips">
+{% for n, lbl in sets %}
+<a class="chip{% if n == set_name|default('') %} on{% endif %}" href="{{ url_for('board', set_name=n) }}">{{ lbl }}</a>
+{% endfor %}
+<a class="chip act" href="{{ url_for('req') }}">Make your request</a>
+<a class="chip act" href="{{ url_for('rules') }}">Rules</a>
+</div>
+</nav>
+{% if set_name is defined and set_name %}
+<nav class="row2">
+<a href="{{ url_for('board', set_name=set_name) }}">Board</a>
+<a href="{{ url_for('country', set_name=set_name) }}">Boards by country</a>
+<a href="{{ url_for('levels', set_name=set_name) }}">Levels</a>
+<a href="{{ url_for('try', set_name=set_name) }}">Calculate new records</a>
+<a href="{{ url_for('trynew', set_name=set_name) }}">Calculate new player</a>
+<form class="search" method="get" action="{{ url_for('search', set_name=set_name) }}">
+<input type="text" name="q" placeholder="Search" aria-label="Search">
+<button type="submit">Find</button>
+</form>
+</nav>
+{% endif %}
+</header>
+{% if set_name is defined and set_name %}
+<p class="dataset">{{ label }}</p>
+{% endif %}
+<main>
+{% block content %}{% endblock %}
+</main>
+<footer><p>© 2026 CoreBoard<br>
+Made by <a href="https://t.me/lvvnv">Lev</a> and <a href="https://t.me/ksojeweu">ksojeweu</a><br>
+<a href="https://t.me/gdratingbot">Original Telegram bot</a><br>
+CoreBoard is in no way affiliated with RobTopGamesAB ®</p></footer>
+</body>
+</html>

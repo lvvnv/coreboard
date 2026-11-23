@@ -1,0 +1,36 @@
+﻿{% extends "base.html" %}
+{% block title %}{{ title }} — {{ label }}{% endblock %}
+{% block content %}
+<h1>{{ title }}
+  {% if rc_only %}
+    <a class="toggle" href="{{ url_for('board', set_name=set_name) }}">Back to world</a>
+  {% else %}
+    <a class="toggle" href="{{ url_for('board_rc', set_name=set_name) }}">Посмотреть топ РК</a>
+  {% endif %}
+</h1>
+<div class="table-wrap">
+<table>
+<thead><tr><th>#</th><th>Player</th><th>Country</th><th>Points</th><th>Records</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr id="r-{{ r.rank }}">
+<td class="rank">{{ r.rank }}</td>
+<td><a class="player" href="{{ url_for('world_player', set_name=set_name, name=r.id) }}">{{ r.player }}</a></td>
+<td>{{ r.flag }}{{ r.country_en }}</td>
+<td class="pts">{{ r.points }}</td>
+<td class="rec">
+  {% for rec in r.records %}
+    {% if rec.url %}
+      <a href="{{ rec.url }}">{{ rec.text }}</a>
+    {% else %}
+      {{ rec.text }}
+    {% endif %}
+    {% if not loop.last %}, {% endif %}
+  {% endfor %}
+</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endblock %}

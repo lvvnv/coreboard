@@ -1,0 +1,28 @@
+﻿{% extends "base.html" %}
+{% block title %}Levels — {{ label }}{% endblock %}
+{% block content %}
+<h1>Level list</h1>
+<div class="table-wrap">
+<table>
+<thead><tr><th>#</th><th>Name</th><th>List percent</th><th>Ending percent</th></tr></thead>
+<tbody>
+{% for it in items %}
+<tr id="level-{{ it.pos }}"><td class="rank">{{ it.pos }}</td><td>{{ it.name }}</td><td>{{ it.t }}</td><td>{{ it.T }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% if specials %}
+<h2>Special levels</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Special level</th><th>#</th><th>Level</th><th>List percent</th><th>Ending percent</th></tr></thead>
+<tbody>
+{% for sp in specials %}
+<tr><td>{{ sp.sp }}</td><td class="rank">{{ sp.num }}</td><td>{{ sp.normal }}</td><td>{{ sp.t }}</td><td>{{ sp.T }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

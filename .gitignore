@@ -1,0 +1,30 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments and packaging
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Live database files
+*.db
+*.db.tmp
+
+# Backups, logs and per-chat operational state
+backups/
+*/log.txt
+*/requests.txt
+*/chat_sets.json
+*/admins.json
+
+# Scratch dirs and one-off test scripts
+tmp_*/
+tmp_*.py
+.kilo
+
+# Environment
+.env

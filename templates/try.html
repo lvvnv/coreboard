@@ -1,0 +1,31 @@
+﻿{% extends "base.html" %}
+{% block title %}{{ 'Calculate new records' if mode == 'try' else 'Calculate new player' }} — {{ label }}{% endblock %}
+{% block content %}
+<h1>{{ 'Calculate new records' if mode == 'try' else 'Calculate new player' }}</h1>
+<form method="get">
+{% if mode == 'try' %}
+<p>Calculate new records for the player to see their new place with these records.</p>
+<p><label>Player<br><input type="text" name="player" value="{{ player }}" placeholder="Player1"></label></p>
+{% else %}
+<p>Calculate new player on the list to see their place with these records.</p>
+{% endif %}
+<p><label>Records, comma-separated<br><input type="text" name="records" value="{{ records }}" placeholder="Level1, Level2 87%" size="50" list="lvlist"></label></p>
+<p><button type="submit">Calculate</button></p>
+</form>
+<datalist id="lvlist">{% for lv in level_names %}<option value="{{ lv }}">{% endfor %}</datalist>
+{% if err %}
+<p>{{ err }}</p>
+{% endif %}
+{% if ws %}
+<h2>Player position with record:</h2>
+{% for para in ws %}<p>{{ para }}</p>{% endfor %}
+{% if rc_only %}
+<a class="toggle" href="{{ url_for(mode, set_name=set_name, player=player, records=records) }}">Back to world</a>
+{% else %}
+<a class="toggle" href="{{ url_for(mode, set_name=set_name, player=player, records=records, rc=1) }}">Посмотреть место в топе РК</a>
+{% endif %}
+{% endif %}
+{% if notfound %}
+<p>Player not found / no record counted</p>
+{% endif %}
+{% endblock %}

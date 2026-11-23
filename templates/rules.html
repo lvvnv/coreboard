@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Rules{% endblock %}
+{% block content %}
+<h1>Rules</h1>
+
+<div class="rules">
+
+<h3>Scoring system for levels</h3>
+<p>Points are ascending: better player has less points.
+
+Overall points formula: geometric mean of all 6 records.
+
+Points for progress counts as follows:
+f = h * a * (T/c) ^ (ln(b/a) / ln(T/t))
+h - level placement
+c - percentage of the progress
+^ - exponentiation
+ln - logarithmic function
+a = 2
+b = 4
+t - list percent of the level
+T - ending percent of the level
+
+So for list percent progress you get 4x points, for ending percent progress you get 2x points.
+
+Progress runs are counted only from 0%, no startpos runs.
+
+The placement from progress run can be fractional. The final points in the overall formula are rounded to hundredths.
+
+The level placement cannot exceed the levels limit. For classic and mobile boards it's 300, for platformer board it's 100. Missing levels are counted as the last place level.
+
+Levels outside of the list are treated as equivalent list levels. Classic board counts levels according to Global Demonlist, mobile board - according to World Mobile List, platformer board - according to The Platformer List.</p>
+
+<h3>Record counting rules</h3>
+<p>For a record to be counted on Classic or Mobile board, it must be entered into at least one of the following lists: Global Demonlist, Pointercrate, World Mobile List, or be under review in Global Demonlist.
+
+For a record to be counted on the mobile board, it must be set on a mobile device, without connecting keyboards or other external devices.
+
+Recent records (up to 1 month old) and progress from list % may be added immediately, before they appear in the lists, under the following conditions: the player has already had records of sufficiently close difficulty entered into the lists, has not stopped submitting their records to the lists, and has not been deemed suspicious by the admin team.
+
+If a player receives a ban on Global Demonlist not for hacking, their records may still be entered into the board.
+
+If a player receives a ban on Global Demonlist without their records being preserved due to a reliably established hack of one of their submitted records, then for the duration of the ban they are removed from the board, even if they are not banned on other lists.
+
+Records on levels not included in the lists may also be added when it becomes possible to determine their approximate difficulty. For this, the level must be worthy of evaluation (according to Global Demonlist criteria). The exception is levels of historical value (Endless Travel, Old Abyss of Darkness, True Innards).
+
+Progress on a not-yet-verified level is removed from the player if their version of the level becomes outdated.
+
+Levels that do not meet Global Demonlist criteria for 2p levels are not counted in the ranking.
+
+For levels that became significantly harder in 2.2 (Silent clubstep, SARY NEVER CLEAR (Optic Sunflow)), only 2.2 records are counted from the beginning of 2025.
+
+For a record to be counted on Platformer board, it must be submitted to at least one of the following lists: The Platformer List, Platformer Rank, Platformer Demonlist (Pemonlist).
+
+Records on levels that are not on The Platformer List but are on Platformer Rank are counted as in Platformer Rank.</p>
+
+<h3>Boards limits for players</h3>
+<p>Classic board: 250 points
+Mobile board: 250 points
+Platformer board: 80 points
+</p>
+
+</div>
+
+{% endblock %}

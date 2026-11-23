@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}CoreBoard{% endblock %}
+{% block content %}
+<h1>CoreBoard</h1>
+<ul>
+<li><strong>Board</strong> — Board with points and records for every player.</li>
+<li><strong>Boards by country</strong> — per-country boards.</li>
+<li><strong>Levels</strong> — every level that is counted in the board</li>
+<li><strong>Calculate new records</strong> — check a player's future place with hypothetical new records.</li>
+<li><strong>Calculate new player</strong> — check where a new player would land.</li>
+<li><strong>Search</strong> — search among players and levels in the selected board.</li>
+<li><strong><a href="{{ url_for('req') }}">Make your request</a></strong> — propose a record for any board or improvement for the website or rules.</li>
+<li><strong><a href="{{ url_for('rules') }}">Rules</a></strong> — how points are calculated, and which records count on each board.</li>
+</ul>
+<p>Pick a board below to start.</p>
+<div class="cards">
+{% for c in cards %}
+<div class="card">
+<h2>{{ c.label }}</h2>
+<p>
+<a href="{{ url_for('board', set_name=c.name) }}">Board</a> ·
+<a href="{{ url_for('country', set_name=c.name) }}">Boards by country</a> ·
+<a href="{{ url_for('levels', set_name=c.name) }}">Levels</a> ·
+<a href="{{ url_for('try', set_name=c.name) }}">Calculate new records</a> ·
+<a href="{{ url_for('trynew', set_name=c.name) }}">Calculate new player</a> ·
+<a href="{{ url_for('search', set_name=c.name) }}">Search</a>
+</p>
+</div>
+{% endfor %}
+</div>
+{% endblock %}

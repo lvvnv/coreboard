@@ -1,0 +1,31 @@
+﻿{% extends "base.html" %}
+{% block title %}Boards by country — {{ label }}{% endblock %}
+{% block content %}
+<h1>Boards by country</h1>
+<p>Select the country to see its board</p>
+<form method="get">
+<select name="name" aria-label="Country">
+<option value="">Choose a country</option>
+{% for c in countries %}
+<option value="{{ c.value }}"{% if c.value == q %} selected{% endif %}>{{ c.label }} ({{ c.n }})</option>
+{% endfor %}
+</select>
+<button type="submit">Show</button>
+</form>
+{% if q and not rows %}
+<p>Players not found.</p>
+{% endif %}
+{% if rows %}
+<h2>{{ resolved }}</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>#</th><th>Player</th><th>Country</th><th>Points</th><th>Records</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr><td class="rank">{{ r.rank }}</td><td><a class="player" href="{{ url_for('world_player', set_name=set_name, name=r.id) }}">{{ r.player }}</a></td><td>{{ r.flag }}{{ r.country_en }}</td><td class="pts">{{ r.points }}</td><td class="rec">{{ r.records | join(', ') }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,33 @@
+﻿{% extends "base.html" %}
+{% block title %}Search — {{ label }}{% endblock %}
+{% block content %}
+<h1>Search</h1>
+<p>Search among players and levels in {{ label }}</p>
+<form method="get">
+<input type="text" name="q" value="{{ q }}" placeholder="Player or level" size="40">
+<button type="submit">Find</button>
+</form>
+{% if q %}
+<h2>Players</h2>
+{% if players %}
+{% if truncated %}<p>Showing first {{ players|length }}.</p>{% endif %}
+<ul>
+{% for p in players %}
+<li><a href="{{ url_for('world_player', set_name=set_name, name=p.id) }}">{{ p.name }}</a> (world, {{ p.rank }})</li>
+{% endfor %}
+</ul>
+{% else %}
+<p>No players found.</p>
+{% endif %}
+<h2>Levels</h2>
+{% if levels_hits %}
+<ul>
+{% for l in levels_hits %}
+<li>{% if l.num %}{{ l.num }}. {% endif %}{{ l.name }}</li>
+{% endfor %}
+</ul>
+{% else %}
+<p>No levels found.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
