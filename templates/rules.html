@@ -8,7 +8,7 @@
 <h3>Scoring system for levels</h3>
 <p>Points are ascending: better player has less points.
 
-Overall points formula: geometric mean of all 6 records.
+Overall points formula: generalized mean (power -1/3) of all 6 records.
 
 Points for progress counts as follows:
 f = h * a * (T/c) ^ (ln(b/a) / ln(T/t))
@@ -17,7 +17,7 @@ c - percentage of the progress
 ^ - exponentiation
 ln - logarithmic function
 a = 2
-b = 4
+b = 3 + 8 / √h
 t - list percent of the level
 T - ending percent of the level
 
@@ -57,7 +57,7 @@ Records on levels that are not on The Platformer List but are on Platformer Rank
 <h3>Boards limits for players</h3>
 <p>Classic board: 250 points
 Mobile board: 250 points
-Platformer board: 80 points
+Platformer board: 75 points
 </p>
 
 </div>

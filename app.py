@@ -1008,7 +1008,10 @@ def level_command(message):
         T = _format_percent_value(row['T'] if 'T' in row.index else None)
         t = _format_percent_value(row['t'] if 't' in row.index else None)
 
-        _reply(message, f"Уровень {user_index}: {level} (T={T}, t={t}) ✅")
+        if CHALLENGE_MSG:
+            _reply(message, f"Уровень {user_index}: {level} ✅")
+        else:
+            _reply(message, f"Уровень {user_index}: {level} (T={T}, t={t}) ✅")
         return
 
     sp_index = _first_splevel_match(query)
@@ -1623,7 +1626,7 @@ def progress_formula(name: str):
         return levels_num
 
     a = 2
-    b = 4
+    b = 3 + 8 / np.sqrt(place)
 
     try:
         result = place * a * ((T / percent) ** (np.log(b / a) / np.log(T / t)))
@@ -1655,16 +1658,16 @@ def find_level_place(name):
 
 # Подсчет очков за рекорды
 
-# Geometric mean of the best 6 level places: lower is better, because places
-# are ranks (1 = best) and the table is sorted ascending. The 7th (worst) slot
-# is ignored, as the old weighted sum gave it a coefficient of 0.
+FORMULA_POWER = 3
+
 def main_formula(places):
     places = [float(levels_num if p is None or p <= 0 else p) for p in places]
     places.sort()
     best = places[:FORMULA_NUM]
     while len(best) < FORMULA_NUM:
         best.append(float(levels_num))
-    return float(np.prod(best)) ** (1.0 / FORMULA_NUM)
+    powered = [b ** (-1.0 / FORMULA_POWER) for b in best]
+    return (np.sum(powered) / FORMULA_NUM) ** (-FORMULA_POWER)
 
 
 def _place_cached(name):
@@ -1692,7 +1695,8 @@ def score_places(places):
     pad = FORMULA_NUM - p.shape[1]
     if pad > 0:
         p = np.hstack([p, np.full((len(p), pad), float(levels_num))])
-    return np.prod(p, axis=1) ** (1.0 / FORMULA_NUM)
+    powered = p ** (-1.0 / FORMULA_POWER)
+    return (np.sum(powered, axis=1) / FORMULA_NUM) ** (-FORMULA_POWER)
 
 
 def score_frame(df):
@@ -2095,7 +2099,7 @@ def _slayer_add(message):
 
     parts = ' '.join(raw).split(',')
     name = parts[0].strip()
-    country = parts[1].strip() if len(parts) > 1 else 'Неизвестно'
+    country = parts[1].strip() if len(parts) > 1 else 'Unknown'
 
     if not name:
         _reply(message, "Пожалуйста, укажите ник слеера!")
@@ -2115,7 +2119,7 @@ def _slayer_add(message):
     player.append(new_id)
     top.loc[len(top)] = player
 
-    if country != 'Неизвестно':
+    if country != 'Unknown':
         msg = f"Игрок {name} ({country}) добавлен в топ. Номер {len(top)}"
     else:
         msg = f"Игрок {name} добавлен в топ. Номер {len(top)}"
@@ -2133,7 +2137,7 @@ def _slayer_country(message):
     command = ' '.join(args)
     parts = command.split(',')
     name = parts[0].strip()
-    country = parts[1].strip() if len(parts) > 1 else 'Неизвестно'
+    country = parts[1].strip() if len(parts) > 1 else 'Unknown'
 
     if not name:
         _reply(message, "Пожалуйста, укажите ник слеера и страну через запятую!")
@@ -2350,7 +2354,7 @@ def country_top_command(message):
     country = ' '.join(args)
     info = get_country_info(country)
 
-    top = country_top(info['russian_name'])
+    top = country_top(country)
     if len(top) == 0:
         _reply(message, "Players not found\n\nИгроков не найдено")
         return
@@ -2949,7 +2953,7 @@ def autoaddplayers_command(message):
     players from every source are merged (first occurrence of a key wins).
 
     JSON format per user:
-        {"users": {"<id>": ["Nickname", ["Level", percent, "link"], ...]}, ...}
+        {"users": {"<id>": ["Nickname", "CC", ["Level", percent, "link"], ...]}, ...}
 
     Player ids are generated sequentially (max_id + 1); the JSON key is ignored.
     Each record is stored as "record|link" when a link is present.
@@ -3007,6 +3011,17 @@ def autoaddplayers_command(message):
             skipped.append(f"{uid}: нет ника")
             continue
 
+        # resolve country code to english name
+        country_code = str(entries[1]).strip() if len(entries) > 1 else ''
+        country = 'Unknown'
+        if country_code and country_code.lower() not in ('null', 'none', 'nan', 'nonexistent'):
+            try:
+                info = get_country_info(country_code)
+                if info.get('english_name') not in ('Unknown', None, ''):
+                    country = info['english_name']
+            except Exception:
+                pass
+
         # skip if player already exists by name
         if not world[world['player'].str.lower() == nick.lower()].empty:
             skipped.append(f"{nick}: уже в топе")
@@ -3015,9 +3030,9 @@ def autoaddplayers_command(message):
         # generate id normally (max_id + 1), do not use JSON key as id
         pid = int(world['id'].max()) + 1 if world['id'].notna().any() else 1
 
-        # build record strings from [level_name, percent, yt_link] entries
+        # build record strings from [level_name, percent, yt_link] entries (start at index 2)
         record_strings = []
-        for entry in entries[1:]:
+        for entry in entries[2:]:
             if not isinstance(entry, list) or len(entry) < 3:
                 continue
             level_name = str(entry[0]).strip()
@@ -3039,8 +3054,6 @@ def autoaddplayers_command(message):
 
             record_to_store = f"{record}|{link}" if link else record
             record_strings.append(record_to_store)
-
-        country = 'Unknown'
 
         # build new player row
         player = [nick]
@@ -3564,7 +3577,7 @@ def try_new_command(message):
     player = [player_name]
     for i in range(RECORDS_NUM):
         player.append(no_level)
-    player.append('Неизвестно')
+    player.append('Unknown')
     player.append(len(rc_copy) + 1)
     player.append('Yes')
     new_id = int(rc_copy['id'].max()) + 1 if rc_copy['id'].notna().any() else 1
@@ -3575,7 +3588,7 @@ def try_new_command(message):
     player = [player_name]
     for i in range(RECORDS_NUM):
         player.append(no_level)
-    player.append('Неизвестно')
+    player.append('Unknown')
     player.append(len(world) + 1)
     player.append('')
     new_id = int(world_copy['id'].max()) + 1 if world_copy['id'].notna().any() else 1

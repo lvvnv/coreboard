@@ -299,7 +299,7 @@ def country_view(set_name):
             if q:
                 info = _country(q)
                 resolved = f"{info['flag']}{info['english_name']}"
-                top = botapp.country_top(info['russian_name'])
+                top = botapp.country_top(q)
                 w_names = set(botapp.world['player'].astype(str).str.lower())
                 pts = botapp.score_frame(top)
                 for k, r in enumerate(top.to_dict('records')):
