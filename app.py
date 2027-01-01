@@ -6,6 +6,7 @@ import pandas as pd
 import datetime
 import os
 import sqlite3
+import re
 import threading
 import contextlib
 import importlib.util
@@ -49,6 +50,7 @@ MOBILE_MSG = False
 CHALLENGE_MSG = ""
 RECORDS_NUM = 7
 FORMULA_NUM = 6
+UNRANKED_POINTS = 250  # очков больше этого = игрока ещё нет в топе
 no_level = 'No'
 DEFAULT_SET = 'main'
 ADMINS = []
@@ -205,6 +207,11 @@ commands_message = '''
 /reset - сбросить несохраненные изменения
 /backup - сделать бэкап
 /add Player, Record, [Link], Record2, [Link2] - внести рекорды игроку и сделать сообщение
+/vadd Player, Level, [Link] - то же самое, но с текстом о верификации
+/repost Player, Level 60% > 80% - заново написать пост (база не меняется)
+/newadd Player, Level, [Link] - добавить нового игрока с рекордом
+/add -v -n Player, Level - флаги: -v верификация, -n новый игрок
+/add Player, Level1, -v Level2 - верификацией будет только Level2
 /addlink Player, Record, Link - добавить ссылку к существующему рекорду
 /delete Player, Record, Record2 - удалить несколько рекордов у игрока
 /deletelink Player, Record - удалить ссылку с рекорда
@@ -2213,7 +2220,21 @@ def _slayer_sort(message):
     log(msg)
 
 
-def full_rc_msg(rc_top, player, index, record, past_place='_', yt_link=''):
+def _join_achievements(parts):
+    """parts = [(глагол, описание уровня), ...]. Глагол пишется только при смене."""
+    texts = []
+    last_verb = None
+    for verb, text in parts:
+        texts.append(text if verb == last_verb else f"{verb} {text}")
+        last_verb = verb
+    if len(texts) == 1:
+        return texts[0]
+    return ', '.join(texts[:-1]) + AND_WORD[parts[0][0] in EN_VERBS] + texts[-1]
+
+EN_VERBS = ('has beaten', 'has verified', 'got')
+AND_WORD = {True: ' and ', False: ' и '}
+
+def full_rc_msg(rc_top, player, index, record, past_place='_', yt_link='', verify=False, new_player=False, records=None):
     country_info = get_country_info(player['country'])
     player_name = player['player']
     mobile = ""
@@ -2227,13 +2248,21 @@ def full_rc_msg(rc_top, player, index, record, past_place='_', yt_link=''):
     elif CHALLENGE_MSG == "plat":
         challenge = "пемон"
 
-    s = f"{country_info['flag']}{player_name}"
-    level_part, percent_value = _split_level_and_percent(record)
-    if percent_value is not None:
-        s += f" ставит {percent_value:g}% на топ-{find_level_place(level_part)} {mobile_prog}демоне {level_part}"
-    else:
-        s += f" проходит топ-{find_level_place(record)} {mobile}{challenge} {record}"
-    if past_place != index+1:
+    records = records or [(record, verify)]
+    parts = []
+    for name, verified in records:
+        level_part, percent_value = _split_level_and_percent(name)
+        if percent_value is not None:
+            parts.append(("ставит", f"{percent_value:g}% на топ-{find_level_place(level_part)} {mobile_prog}демоне {level_part}"))
+        else:
+            verb = "верифицирует" if verified else "проходит"
+            parts.append((verb, f"топ-{find_level_place(name)} {mobile}{challenge} {name}"))
+    s = f"{country_info['flag']}{player_name} {_join_achievements(parts)}"
+    if len(parts) > 1:
+        s += " —"
+    if new_player:
+        s += f" и встаёт в топ на {index+1} место"
+    elif past_place != index+1:
         s += f" и поднимается c {past_place} на {index+1} место"
     else:
         s += f" и остается на {index+1} месте"
@@ -2255,7 +2284,7 @@ def full_rc_msg(rc_top, player, index, record, past_place='_', yt_link=''):
     s += "\n\n@rcgdrating"
     return s
 
-def full_en_msg(player, index, record, past_place='_', yt_link=''):
+def full_en_msg(player, index, record, past_place='_', yt_link='', verify=False, new_player=False, records=None):
     country_info = get_country_info(player['country'])
     player_name = player['player']
     mobile = ""
@@ -2267,14 +2296,20 @@ def full_en_msg(player, index, record, past_place='_', yt_link=''):
     elif CHALLENGE_MSG == "plat":
         challenge = "pemon"
 
-    s = f"{country_info['flag']}{player_name}"
-    level_part, percent_value = _split_level_and_percent(record)
-    if percent_value is not None:
-        s += f" got {percent_value:g}% on {level_part} (#{find_level_place(level_part)} {mobile}{challenge})."
-    else:
-        s += f" has beaten {record} (#{find_level_place(record)} {mobile}{challenge})."
+    records = records or [(record, verify)]
+    parts = []
+    for name, verified in records:
+        level_part, percent_value = _split_level_and_percent(name)
+        if percent_value is not None:
+            parts.append(("got", f"{percent_value:g}% on {level_part} (#{find_level_place(level_part)} {mobile}{challenge})"))
+        else:
+            verb = "has verified" if verified else "has beaten"
+            parts.append((verb, f"{name} (#{find_level_place(name)} {mobile}{challenge})"))
+    s = f"{country_info['flag']}{player_name} {_join_achievements(parts)}."
     s += f" Following that achievement the player "
-    if past_place != index+1:
+    if new_player:
+        s += f"ranks up to #{index+1}"
+    elif past_place != index+1:
         s += f"ranks up from #{past_place} to #{index+1}"
     else:
         s += f"still stays at #{index+1}"
@@ -2517,7 +2552,7 @@ def _fulladd_one(player_name, record):
     return ('added', (new_index, changed_player, record, index + 1), new_world)
 
 
-@bot.message_handler(commands=['fulladd', 'post', 'add'])
+@bot.message_handler(commands=['fulladd', 'post', 'add', 'vadd', 'newadd'])
 @admin_only
 @locked
 def full_add_command(message):
@@ -2531,13 +2566,24 @@ def full_add_command(message):
     """
     global world
 
+    # Какая команда вызвана: "/vadd@MyBot ..." -> "vadd"
+    command_name = message.text.split()[0][1:].split('@')[0].lower()
     args = message.text.split()[1:]
+
+    # Флаги стоят сразу после команды: -v верификация, -n новый игрок
+    flags = ''
+    while args and args[0].lower() in ('-v', '-n', '-vn', '-nv'):
+        flags += args.pop(0)[1:].lower()
+    verify = 'v' in flags or command_name == 'vadd'
+    new_player = 'n' in flags or command_name == 'newadd'
 
     if not args:
         _reply(message, "Напишите команду в правильном формате!")
         return
 
     command = ' '.join(args)
+    # Чтобы "Level1 -v Level2" работало и без запятой перед -v
+    command = re.sub(r',?\s+-v\s+', ', -v ', command, flags=re.IGNORECASE)
     arr = command.split(',')
 
     if len(arr) < 2:
@@ -2553,18 +2599,40 @@ def full_add_command(message):
         _reply(message, "Напишите команду в правильном формате!")
         return
 
-    # Parse parts into (record, yt_link) pairs.
+    # Parse parts into (record, yt_link, verified) triples.
     # A part containing "/" after a record is treated as that record's link.
     records = []
     i = 0
     while i < len(parts):
-        record = normalize_record(parts[i])
+        part = parts[i]
+        verified = verify  # True, если -v стоит перед ником или это /vadd
+        if part.lower().startswith('-v '):
+            verified = True
+            part = part[3:].strip()
+        record = normalize_record(part)
         i += 1
         yt_link = ''
         if i < len(parts) and '/' in parts[i]:
             yt_link = parts[i]
             i += 1
-        records.append((record, yt_link))
+        records.append((record, yt_link, verified))
+
+    if new_player:
+        existing = world.loc[world['player'].str.lower() == player_name.lower()]
+        if not existing.empty:
+            row = _normalize_player_records(existing.iloc[0], RECORDS_NUM)
+            if any(row[f'level{i}'] != no_level for i in range(1, RECORDS_NUM + 1)):
+                _reply(message, "У игрока уже есть рекорды, используйте /add 🚫")
+                return
+        else:
+            if all(find_level_place(_record_base(r)) >= levels_num for r, _, _ in records):
+                _reply(message, "Уровень не найден! 🚫")
+                return
+            new_id = int(world['id'].max()) + 1 if world['id'].notna().any() else 1
+            world.loc[len(world)] = (
+                [player_name] + [no_level] * RECORDS_NUM
+                + ['Unknown', len(world) + 1, '', new_id]
+            )
 
     added_world, found_world = False, False
 
@@ -2576,21 +2644,25 @@ def full_add_command(message):
 
         is_rc = str(player.get('in_rc', '')).lower() == 'yes'
 
-        for record, yt_link in records:
-            points_before = compare_row(player)
+        # Места ДО всех новых рекордов
+        past_place = world_index + 1
+        rc_past_place = None
+        if is_rc:
+            rc_subset = world[world.get('in_rc', '') == 'Yes']
+            rc_past_place = int(rc_subset.index.get_loc(world_index)) + 1
 
-            # Capture past places before this record changes ranking.
-            past_place = world_index + 1
-            rc_past_place = None
-            if is_rc:
-                rc_subset = world[world.get('in_rc', '') == 'Yes']
-                rc_past_place = int(rc_subset.index.get_loc(world_index)) + 1
+        new_player = new_player or compare_row(player) > UNRANKED_POINTS
+        done = []   # (рекорд, верификация) для общего поста
+        links = []
+
+        for record, yt_link, verified in records:
+            points_before = compare_row(player)
 
             player, status = _prepare_player_for_record(player, record, RECORDS_NUM)
 
             if status == 'duplicate':
-                _reply(message, f"Нельзя добавить рекорд повторно! 🚫")
-                return
+                _reply(message, f"Рекорд {record} уже есть, пропускаю 🚫")
+                continue
 
             record_to_store = f"{record}|{yt_link}" if yt_link else record
             player = sort_records(player, new_record=record_to_store)
@@ -2601,33 +2673,43 @@ def full_add_command(message):
             world_index = int(world.loc[world['player'].str.lower() == changed_player['player'].lower()].index[0])
             added_world = True
 
-            # Only send messages if this record changed the player's points.
-            if compare_row(changed_player) >= points_before:
-                continue
+            # В пост попадают только рекорды, изменившие очки
+            if compare_row(changed_player) < points_before:
+                done.append((record, verified))
+                if yt_link:
+                    links.append(yt_link)
 
-            s = format_response(world_index, changed_player, RECORDS_NUM)
+        # Самые сложные уровни (меньший номер) идут в посте первыми
+        done.sort(key=lambda item: find_level_place(_record_base(item[0])))
+
+        if done:
+            s = format_response(world_index, player, RECORDS_NUM)
             _reply(message, s)
             log(s + " + Топ мира отсортирован")
 
             if is_rc:
                 rc_top = world[world.get('in_rc', '') == 'Yes'].reset_index(drop=True).copy()
-                rc_index = int(rc_top.loc[rc_top['player'].str.lower() == changed_player['player'].lower()].index[0])
+                rc_index = int(rc_top.loc[rc_top['player'].str.lower() == player['player'].lower()].index[0])
                 s = full_rc_msg(
                     rc_top=rc_top,
-                    player=changed_player,
+                    player=player,
                     index=rc_index,
-                    record=record,
+                    record=None,
                     past_place=rc_past_place,
-                    yt_link=yt_link,
+                    yt_link='\n'.join(links),
+                    new_player=new_player,
+                    records=done,
                 )
                 _reply(message, s)
 
             s = full_en_msg(
-                player=changed_player,
+                player=player,
                 index=world_index,
-                record=record,
+                record=None,
                 past_place=past_place,
-                yt_link=yt_link,
+                yt_link='\n'.join(links),
+                new_player=new_player,
+                records=done,
             )
             _reply(message, s)
 
@@ -2640,6 +2722,147 @@ def full_add_command(message):
 
     _reply(message, "Изменения сохранены")
     log('save')
+
+
+def _parse_record_parts(parts, verify):
+    """[части сообщения] -> [(рекорд, ссылка, верификация)]"""
+    result = []
+    for part in parts:
+        if '/' in part and result:  # это ссылка к предыдущему уровню
+            record, _, verified = result[-1]
+            result[-1] = (record, part, verified)
+            continue
+        verified = verify
+        if part.lower().startswith('-v '):
+            verified = True
+            part = part[3:].strip()
+        if part:
+            result.append((part, '', verified))
+    return result
+
+
+def _board_with(index, records):
+    """Копия топа, где у игрока index именно эти рекорды. База не меняется."""
+    records = sorted(records, key=lambda r: find_level_place(_record_base(r)))[:RECORDS_NUM]
+    records += [no_level] * (RECORDS_NUM - len(records))
+    board = world.copy()
+    name = board.loc[index, 'player']
+    for i, record in enumerate(records):
+        board.loc[index, f'level{i + 1}'] = record
+    board = sort_list(board)
+    new_index = int(board.loc[board['player'] == name].index[0])
+    return board, new_index
+
+
+def _rc_position(board, index):
+    return int(board[board['in_rc'] == 'Yes'].index.get_loc(index)) + 1
+
+
+@bot.message_handler(commands=['repost', 'rp'])
+@admin_only
+@locked
+def repost_command(message):
+    """/repost Player, что было > что стало
+    /repost Player, Level 60% > 80%
+    /repost Player, Level1 60%, Level2 > Level1 80%, Level3
+    Только пишет пост, топ и базу не меняет."""
+    global world
+
+    usage = "Формат: /repost Player, Level 60% > 80%"
+    args = message.text.split()[1:]
+    flags = ''
+    while args and args[0].lower() in ('-v', '-n', '-vn', '-nv'):
+        flags += args.pop(0)[1:].lower()
+
+    command = re.sub(r',?\s+-v\s+', ', -v ', ' '.join(args), flags=re.IGNORECASE)
+    left, arrow, right = command.partition('>')
+    left = [x.strip() for x in left.split(',') if x.strip()]
+    right = [x.strip() for x in right.split(',') if x.strip()]
+
+    if not arrow:  # без стрелки: просто перепост уровней
+        left, right = left[:1], left[1:]
+    if not left or not right:
+        _reply(message, usage)
+        return
+
+    player_name = _strip_zalgo(left[0])
+    matches = world.loc[world['player'].str.lower() == player_name.lower()]
+    if matches.empty:
+        _reply(message, "Игрок не найден! 🚫")
+        return
+    index = matches.index[0]
+
+    old = [normalize_record(x) for x in left[1:]]
+    new = []
+    for i, (record, link, verified) in enumerate(_parse_record_parts(right, 'v' in flags)):
+        # "80%" без названия: берём уровень из левой части
+        if re.fullmatch(r'\d+([.]\d+)?%', record):
+            if not old:
+                _reply(message, usage)
+                return
+            record = f"{_record_level_part(old[min(i, len(old) - 1)])} {record}"
+        record = normalize_record(record)
+        if find_level_place(record) >= levels_num:
+            _reply(message, f"Уровень {record} не найден или процент слишком мал! 🚫")
+            return
+        new.append((record, link, verified))
+    if not new:
+        _reply(message, usage)
+        return
+
+    row = _normalize_player_records(world.loc[index], RECORDS_NUM)
+    current = [row[f'level{i}'] for i in range(1, RECORDS_NUM + 1) if row[f'level{i}'] != no_level]
+    level_of = lambda r: _record_level_part(_record_base(r)).lower()
+    new_levels = {level_of(r) for r, _, _ in new}
+    old_levels = {level_of(r) for r in old}
+
+    current_bases = [_record_base(r).lower() for r in current]
+    missing = [r for r, _, _ in new if r.lower() not in current_bases]
+    if missing:
+        _reply(message, f"Внимание: в базе нет {', '.join(missing)}. Пост посчитан так, будто есть, база не изменена")
+
+    before, before_index = _board_with(
+        index, [r for r in current if level_of(r) not in new_levels | old_levels] + old)
+    after, after_index = _board_with(
+        index, [r for r in current if level_of(r) not in new_levels] + [r for r, _, _ in new])
+
+    # Если ссылку не написали в команде, берём её из базы ("уровень|ссылка")
+    saved = {_record_base(r).lower(): r.split('|', 1)[1] for r in current if '|' in str(r)}
+    new = [(r, link or saved.get(r.lower(), ''), v) for r, link, v in new]
+
+    new.sort(key=lambda item: find_level_place(item[0]))
+    done = [(record, verified) for record, _, verified in new]
+    links = '\n'.join(link for _, link, _ in new if link)
+    player = after.loc[after_index]
+    new_player = 'n' in flags or compare_row(before.loc[before_index]) > UNRANKED_POINTS
+
+    real_world = world
+    world = after  # функции постов берут соседей по топу из world
+    try:
+        _reply(message, format_response(after_index, player, RECORDS_NUM))
+        if str(player['in_rc']).lower() == 'yes':
+            rc_top = after[after['in_rc'] == 'Yes']
+            _reply(message, full_rc_msg(
+                rc_top=rc_top.reset_index(drop=True),
+                player=player,
+                index=_rc_position(after, after_index) - 1,
+                record=None,
+                past_place=_rc_position(before, before_index),
+                yt_link=links,
+                new_player=new_player,
+                records=done,
+            ))
+        _reply(message, full_en_msg(
+            player=player,
+            index=after_index,
+            record=None,
+            past_place=before_index + 1,
+            yt_link=links,
+            new_player=new_player,
+            records=done,
+        ))
+    finally:
+        world = real_world
 
 
 @bot.message_handler(commands=['addlink', 'setlink'])
@@ -2843,6 +3066,9 @@ def autofulladd_command(message):
         return
 
     added_any = False
+    world_before = world.copy()  # топ до всех изменений
+    new_records = {}             # id игрока -> список новых рекордов
+    outbox = []                  # подробные сообщения, отправим после сводки
 
     for key, entries in users.items():
         try:
@@ -2893,6 +3119,8 @@ def autofulladd_command(message):
                 rc_subset = world[world.get('in_rc', '') == 'Yes']
                 rc_past_place = int(rc_subset.index.get_loc(index)) + 1
 
+            new_player = compare_row(player) > UNRANKED_POINTS
+
             player, status = _prepare_player_for_record(player, record, RECORDS_NUM)
 
             if status == 'duplicate':
@@ -2906,11 +3134,12 @@ def autofulladd_command(message):
 
             world = new_world
             added_any = True
+            new_records.setdefault(player_id, []).append(record)
 
             yt_link = link if link else ''
 
             s = format_response(new_index, changed_player, RECORDS_NUM)
-            _reply(message, s)
+            outbox.append(s)
 
             if is_rc:
                 rc_top = world[world.get('in_rc', '') == 'Yes'].reset_index(drop=True).copy()
@@ -2922,8 +3151,9 @@ def autofulladd_command(message):
                     record=record,
                     past_place=rc_past_place,
                     yt_link=yt_link,
+                    new_player=new_player,
                 )
-                _reply(message, s)
+                outbox.append(s)
 
             s = full_en_msg(
                 player=changed_player,
@@ -2931,11 +3161,34 @@ def autofulladd_command(message):
                 record=record,
                 past_place=past_place,
                 yt_link=yt_link,
+                new_player=new_player,
             )
-            _reply(message, s)
+            outbox.append(s)
 
     if added_any:
         _snapshot_db(db_path)
+
+    # Сводка: сравниваем топ до и после
+    summary = []
+    for player_id, records in new_records.items():
+        old = world_before.loc[world_before['id'] == player_id]
+        new = world.loc[world['id'] == player_id]
+        old_points = compare_row(_normalize_player_records(old.iloc[0], RECORDS_NUM))
+        new_points = compare_row(new.iloc[0])
+        old_place = int(old.index[0]) + 1
+        new_place = int(new.index[0]) + 1
+        summary.append(
+            f"{new.iloc[0]['player']}: {', '.join(records)} | "
+            f"#{old_place} → #{new_place} | "
+            f"{old_points:.2f} → {new_points:.2f}"
+        )
+
+    if summary:
+        _reply(message, "\n".join(summary))
+        for text in outbox:
+            _reply(message, text)
+    else:
+        _reply(message, "Новых рекордов нет")
 
     if load_errors:
         _reply(message, "Не удалось загрузить:\n" + "\n".join(load_errors))
@@ -2999,6 +3252,7 @@ def autoaddplayers_command(message):
         return
 
     added, skipped = [], []
+    first_records = []  # (id, первый уровень из JSON, ссылка) для постов
 
     for uid, entries in users.items():
         if not isinstance(entries, list) or len(entries) < 2:
@@ -3032,6 +3286,7 @@ def autoaddplayers_command(message):
 
         # build record strings from [level_name, percent, yt_link] entries (start at index 2)
         record_strings = []
+        first = None  # первый уровень из JSON, который есть в листе
         for entry in entries[2:]:
             if not isinstance(entry, list) or len(entry) < 3:
                 continue
@@ -3054,6 +3309,8 @@ def autoaddplayers_command(message):
 
             record_to_store = f"{record}|{link}" if link else record
             record_strings.append(record_to_store)
+            if first is None and find_level_place(_record_base(record)) < levels_num:
+                first = (record, link)
 
         # build new player row
         player = [nick]
@@ -3072,8 +3329,10 @@ def autoaddplayers_command(message):
                 break
             world.loc[len(world) - 1, f'level{i + 1}'] = rec_str
 
-        added.append(f"{pid}: {nick} ({country}, {len(record_strings)} рекордов)")
+        added.append((pid, first[0] if first else '—', min(len(record_strings), RECORDS_NUM)))
         log(f"added {nick} ({country}) id={pid}")
+        if first:
+            first_records.append((pid, *first))
 
     world = sort_list(world)
     _snapshot_db(db_path)
@@ -3081,14 +3340,33 @@ def autoaddplayers_command(message):
     if not nomsg:
         lines = []
         if added:
-            lines.append(f"Добавлено: {len(added)}")
-            lines.extend(added)
+            # Сводка по каждому игроку: места и очки уже окончательные
+            for pid, level, count in added:
+                index = int(world.loc[world['id'] == pid].index[0])
+                player = world.loc[index]
+                flag = get_country_info(player['country'])['flag']
+                lines.append(
+                    f"{flag}{player['player']}: {level} | #{index + 1} | "
+                    f"{compare_row(player):.2f} | {player['country']} | "
+                    f"рекордов: {count} | id {pid}"
+                )
         if skipped:
             lines.append(f"Пропущено: {len(skipped)}")
             lines.extend(skipped)
         if not lines:
             lines.append("Ничего не добавлено")
         _reply(message, '\n'.join(lines))
+
+        # По одному посту на нового игрока (места уже окончательные)
+        for pid, record, link in first_records:
+            index = int(world.loc[world['id'] == pid].index[0])
+            _reply(message, full_en_msg(
+                player=world.loc[index],
+                index=index,
+                record=record,
+                yt_link=link,
+                new_player=True,
+            ))
 
     log(f'added={len(added)} skipped={len(skipped)}')
 
