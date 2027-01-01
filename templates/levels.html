@@ -1,10 +1,10 @@
 ﻿{% extends "base.html" %}
-{% block title %}Levels — {{ label }}{% endblock %}
+{% block title %}{{ t('nav_levels', g.lang) }} — {{ label }}{% endblock %}
 {% block content %}
-<h1>Level list</h1>
+<h1>{{ t('levels_title', g.lang) }}</h1>
 <div class="table-wrap">
 <table>
-<thead><tr><th>#</th><th>Name</th>{% if not challenge %}<th>List percent</th><th>Ending percent</th>{% endif %}</tr></thead>
+<thead><tr><th>#</th><th>{{ t('levels_name', g.lang) }}</th>{% if not challenge %}<th>{{ t('levels_list_percent', g.lang) }}</th><th>{{ t('levels_ending_percent', g.lang) }}</th>{% endif %}</tr></thead>
 <tbody>
 {% for it in items %}
 <tr id="level-{{ it.pos }}"><td class="rank">{{ it.pos }}</td><td>{{ it.name }}</td>{% if not challenge %}<td>{{ it.t }}</td><td>{{ it.T }}</td>{% endif %}</tr>
@@ -13,10 +13,10 @@
 </table>
 </div>
 {% if specials %}
-<h2>Special levels</h2>
+<h2>{{ t('levels_special', g.lang) }}</h2>
 <div class="table-wrap">
 <table>
-<thead><tr><th>Special level</th><th>#</th><th>Level</th>{% if not challenge %}<th>List percent</th><th>Ending percent</th>{% endif %}</tr></thead>
+<thead><tr><th>{{ t('levels_special_level', g.lang) }}</th><th>#</th><th>{{ t('levels_name', g.lang) }}</th>{% if not challenge %}<th>{{ t('levels_list_percent', g.lang) }}</th><th>{{ t('levels_ending_percent', g.lang) }}</th>{% endif %}</tr></thead>
 <tbody>
 {% for sp in specials %}
 <tr><td>{{ sp.sp }}</td><td class="rank">{{ sp.num }}</td><td>{{ sp.normal }}</td>{% if not challenge %}<td>{{ sp.t }}</td><td>{{ sp.T }}</td>{% endif %}</tr>

@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav_admin', g.lang) }}{% endblock %}
+{% block content %}
+<h1>{{ t('nav_admin', g.lang) }}</h1>
+
+<h2>{{ t('admin_commands_archive', g.lang) }}</h2>
+<div id="log-container">
+    {% if log_lines %}
+    <pre class="log-tail" id="log-content">{% for line in log_lines %}{{ line|e }}{% endfor %}</pre>
+    {% else %}
+    <p id="log-content">No log entries found.</p>
+    {% endif %}
+</div>
+<button id="log-refresh" style="margin-top: 0.5rem;">{{ t('admin_refresh_log', g.lang) }}</button>
+
+<h2>{{ t('admin_execute_command', g.lang) }}</h2>
+<form id="exec-form">
+    <input type="text" name="command" id="cmd-input"
+           placeholder="/add Игрок, Рекорд, Ссылка"
+           autocomplete="off"
+           spellcheck="false">
+    <button type="submit">{{ t('admin_button_execute', g.lang) }}</button>
+</form>
+<div id="exec-output" class="exec-output"></div>
+
+<script>
+async function refreshLog() {
+    const res = await fetch('/admin/log');
+    const data = await res.json();
+    const container = document.getElementById('log-container');
+    const content = document.getElementById('log-content');
+    if (data.error) {
+        container.innerHTML = '<p>' + data.error + '</p>';
+        return;
+    }
+    const lines = data.log_lines || [];
+    if (lines.length) {
+        content.innerHTML = lines.map(line => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')).join('');
+    } else {
+        content.textContent = 'No log entries found.';
+    }
+}
+
+document.getElementById('log-refresh').addEventListener('click', refreshLog);
+
+document.getElementById('exec-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('cmd-input');
+    const output = document.getElementById('exec-output');
+    const command = input.value.trim();
+    if (!command) return;
+
+    const res = await fetch('/admin/exec', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({command: command})
+    });
+    const data = await res.json();
+
+    output.innerHTML = '';
+    if (data.error) {
+        output.innerHTML = '<div class="exec-error">' + data.error + '</div>';
+    } else if (data.output && data.output.length) {
+        data.output.forEach(line => {
+            const div = document.createElement('div');
+            div.className = 'exec-line';
+            div.textContent = line;
+            output.appendChild(div);
+        });
+    } else {
+        output.textContent = '(no output)';
+    }
+
+    await refreshLog();
+
+    input.value = '';
+    input.focus();
+});
+</script>
+{% endblock %}

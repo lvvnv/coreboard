@@ -1,17 +1,17 @@
 ﻿{% extends "base.html" %}
 {% block title %}{{ player_name }} — {{ label }}{% endblock %}
 {% block content %}
-<h1>{{ player_name }}'s profile</h1>
+<h1>{{ t('player_profile', g.lang, name=player_name) }}</h1>
 <dl lang="en">
-<dt>Country</dt><dd>{{ flag }}{{ country_en }}</dd>
-<dt>Player's place</dt><dd>{{ place }}</dd>
+<dt>{{ t('player_country', g.lang) }}</dt><dd>{{ flag }}{{ country_en }}</dd>
+<dt>{{ t('player_place', g.lang) }}</dt><dd>{{ place }}</dd>
 {% if rc_num is not none %}
-<dt>Player's place in RC board</dt><dd>{{ rc_num }}</dd>
+<dt>{{ t('player_place_rc', g.lang) }}</dt><dd>{{ rc_num }}</dd>
 {% endif %}
-<dt>Player's place in their country</dt><dd>{{ country_num }}</dd>
-<dt>Player's best ever place</dt><dd>{{ best_place }}</dd>
-<dt>Points</dt><dd>{{ points }}</dd>
-<dt>Records</dt><dd>
+<dt>{{ t('player_place_country', g.lang) }}</dt><dd>{{ country_num }}</dd>
+<dt>{{ t('player_best_place', g.lang) }}</dt><dd>{{ best_place }}</dd>
+<dt>{{ t('table_points', g.lang) }}</dt><dd>{{ points }}</dd>
+<dt>{{ t('table_records', g.lang) }}</dt><dd>
   {% for rec in records %}
     {% if rec.url %}
       <a href="{{ rec.url }}">{{ rec.text }}</a>

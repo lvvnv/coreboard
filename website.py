@@ -1,14 +1,87 @@
-from flask import abort, make_response, redirect, render_template, request, url_for
+from flask import abort, make_response, redirect, render_template, request, url_for, g, session
 from werkzeug.exceptions import TooManyRequests
+
 import threading
 import time
+import hashlib
+import hmac
 
 import pandas as pd
+import os
 
+
+from website_translations import t
 
 def register(app):
     import app as botapp
     globals()['botapp'] = botapp
+
+    # ---- Language resolution -------------------------------------------------
+    # Priority: ?lang= URL param > cookie > default 'en'
+    # When ?lang= is provided, the value is stored in a cookie for persistence.
+
+    @app.before_request
+    def _resolve_lang():
+        lang = request.args.get('lang')
+        if lang not in ('en', 'ru'):
+            lang = request.cookies.get('lang', 'en')
+        g.lang = lang
+
+    @app.after_request
+    def _set_lang_cookie(response):
+        lang = request.args.get('lang')
+        if lang in ('en', 'ru'):
+            response.set_cookie('lang', lang, max_age=365 * 24 * 60 * 60)
+        return response
+
+    # Expose translation function and current lang to Jinja2
+    app.jinja_env.globals['t'] = t
+    app.jinja_env.globals['g'] = g
+    app.jinja_env.globals['bot_username'] = botapp.BOT_USERNAME
+    app.jinja_env.globals['dev_login_enabled'] = os.environ.get('FLASK_ENV') == 'development'
+
+    # ---- Admin / Telegram OAuth ---------------------------------------------
+    _OAUTH_MAX_AGE = 86400  # 24 hours
+
+    app.secret_key = os.environ.get('ADMIN_SECRET_KEY') or os.urandom(32)
+
+    def _verify_telegram_oauth(data, bot_token):
+        """Verify Telegram Login Widget payload.
+
+        Returns the Telegram user id on success, None on failure.
+        """
+        received_hash = data.get('hash', '')
+        if not received_hash or not bot_token:
+            return None
+
+        check_items = {k: v for k, v in data.items() if k != 'hash'}
+        data_check_string = '\n'.join(
+            f"{k}={v}" for k, v in sorted(check_items.items())
+        )
+        secret_key = hashlib.sha256(bot_token.encode()).digest()
+        calculated_hash = hmac.new(
+            secret_key, data_check_string.encode(), hashlib.sha256
+        ).hexdigest()
+
+        if not hmac.compare_digest(calculated_hash, received_hash):
+            return None
+
+        auth_date = int(data.get('auth_date', 0) or 0)
+        if abs(time.time() - auth_date) > _OAUTH_MAX_AGE:
+            return None
+
+        return int(data.get('id', 0) or 0)
+
+    def _require_admin(view_func):
+        from functools import wraps
+
+        @wraps(view_func)
+        def wrapped(*args, **kwargs):
+            if _current_admin_id() not in botapp.ADMINS:
+                return redirect(url_for('admin_login'))
+            return view_func(*args, **kwargs)
+        return wrapped
+
     app.add_url_rule('/', 'index', index)
     app.add_url_rule('/<set_name>/board', 'board', _top_view('world'))
     app.add_url_rule('/<set_name>/board/rc', 'board_rc', _top_view('world', rc_only=True))
@@ -23,6 +96,12 @@ def register(app):
     app.add_url_rule('/favicon.ico', 'favicon', favicon_view)
     app.add_url_rule('/req', 'req', req_view, methods=['GET', 'POST'])
     app.add_url_rule('/rules', 'rules', rules_view)
+    app.add_url_rule('/admin', 'admin', _require_admin(admin_view))
+    app.add_url_rule('/admin/login', 'admin_login', admin_login, methods=['GET', 'POST'])
+    app.add_url_rule('/admin/logout', 'admin_logout', admin_logout)
+    app.add_url_rule('/admin/exec', 'admin_exec', admin_exec, methods=['POST'])
+    app.add_url_rule('/admin/log', 'admin_log', admin_log, methods=['GET'])
+    app.add_url_rule('/dev-login', 'dev_login', dev_login, methods=['GET', 'POST'])
     app.register_error_handler(404, _not_found)
     app.register_error_handler(400, _bad_request)
     app.register_error_handler(429, _too_many)
@@ -48,7 +127,7 @@ def _too_many(e):
 
 
 def _sets_nav():
-    return [(n, botapp._set_label(ds)) for n, ds in botapp._ordered_sets()]
+    return [(n, botapp._set_label(ds, g.lang)) for n, ds in botapp._ordered_sets()]
 
 
 def _valid_set(set_name):
@@ -152,11 +231,11 @@ def _top_view(which, rc_only=False):
                 if rc_only:
                     top = top[top['in_rc'] == 'Yes']
                 n = len(top)
-                err1 = err2 = "Wrong numbers for command"
-                title = 'Топ РК' if rc_only else 'Board'
+                err1 = err2 = t('err_wrong_numbers', g.lang)
+                title = t('top_title_rc' if rc_only else 'top_title_full', g.lang)
                 begin, end = _parse_range(args, n, n, err1, err2)
-                label = botapp._set_label(botapp.SETS[set_name])
-                key = ('top', which, set_name, begin, end, rc_only)
+                label = botapp._set_label(botapp.SETS[set_name], g.lang)
+                key = ('top', which, set_name, begin, end, rc_only, g.lang)
 
                 def build():
                     # Slice + scoring live inside _cached so a warm hit skips
@@ -167,7 +246,7 @@ def _top_view(which, rc_only=False):
                             for k, r in enumerate(sl.to_dict('records'))]
                     return render_template(
                         'top.html', sets=_sets_nav(), set_name=set_name,
-                        label=botapp._set_label(botapp.SETS[set_name]), title=title,
+                        label=botapp._set_label(botapp.SETS[set_name], g.lang), title=title,
                         rc_only=rc_only, rows=rows,
                         total=n, begin=begin, end=end, which=which)
 
@@ -194,7 +273,7 @@ def _player_view(which):
                     abort(404)
                 if index is None or index < 0 or index >= len(top):
                     abort(404)
-                key = ('player', which, set_name, pid)
+                key = ('player', which, set_name, pid, g.lang)
                 # Points/records/country are computed inside _cached().
                 def build():
                     prow = _normalize_row(top.iloc[index].to_dict())
@@ -213,7 +292,7 @@ def _player_view(which):
                         'player.html',
                         sets=_sets_nav(),
                         set_name=set_name,
-                        label=botapp._set_label(botapp.SETS[set_name]),
+                        label=botapp._set_label(botapp.SETS[set_name], g.lang),
                         bilingual=bilingual,
                         player=prow['id'],
                         player_name=prow['player'],
@@ -221,7 +300,6 @@ def _player_view(which):
                         country_ru=info['russian_name'],
                         country_en=info['english_name'],
                         place=index + 1,
-                        top_label='мира',
                         country_num=country_num if country_num is not None else '-',
                         best_place=best,
                         points=f"{botapp.main_formula(botapp.get_places(prow, botapp.RECORDS_NUM)):.2f}",
@@ -240,19 +318,18 @@ def index():
                 with botapp.use_set(name):
                     cards.append({
                         'name': name,
-                        'label': botapp._set_label(ds),
+                        'label': botapp._set_label(ds, g.lang),
                         'levels': len(botapp.levels),
                         'world': len(botapp.world),
                     })
             return render_template('sets.html', sets=_sets_nav(), cards=cards)
-        return _cached(('index',), build)
+        return _cached(('index', g.lang), build)
 
 
 def _country_choices():
     """Countries present in the active set, one entry each, with player counts.
 
-    The stored country column holds several spellings of the same country
-    ('Россия' and 'Russia', 'hr' and 'Хорватия'), so entries are grouped by the
+    The stored country column holds several spellings of the same country, so entries are grouped by the
     country they resolve to - otherwise the dropdown shows the same country
     once per spelling. Only countries that actually occur are offered, so the
     list stays as long as the data instead of the whole country list.
@@ -272,8 +349,7 @@ def _country_choices():
         group['spellings'][raw] = group['spellings'].get(raw, 0) + 1
     out = []
     for key, group in groups.items():
-        # Show the most common spelling, so a placeholder like 'Неизвестно'
-        # keeps its usual capitalisation.
+        # Show the most common spelling, so a placeholder keeps its usual capitalisation.
         raw = max(group['spellings'], key=group['spellings'].get)
         info = _country(raw)
         out.append({
@@ -315,11 +391,11 @@ def country_view(set_name):
                                  'label': f"{info['flag']}{info['english_name'] or q}",
                                  'n': 0})
         return render_template('country.html', sets=_sets_nav(), set_name=set_name,
-                               label=botapp._set_label(botapp.SETS[set_name]),
+                               label=botapp._set_label(botapp.SETS[set_name], g.lang),
                                q=q, resolved=resolved, rows=rows, countries=countries)
 
     with botapp.data_lock:
-        return _cached(('country', set_name, q), build)
+        return _cached(('country', set_name, q, g.lang), build)
 
 
 def levels_view(set_name):
@@ -355,18 +431,15 @@ def levels_view(set_name):
                 })
             return render_template(
                 'levels.html', sets=_sets_nav(), set_name=set_name,
-                label=botapp._set_label(botapp.SETS[set_name]),
+                label=botapp._set_label(botapp.SETS[set_name], g.lang),
                 items=items, specials=specials,
                 challenge=challenge)
 
     with botapp.data_lock:
-        return _cached(('levels', set_name), build)
+        return _cached(('levels', set_name, g.lang), build)
 
 
-_TRY_ERRMSG = "Wrong command format\n\nНеверный формат команды"
-_TRY_ERRMSG_EN = "Wrong command format"
-_TRY_NOTFOUND = "Player not found / no record counted\n\nИгрок не найден / ни один рекорд не засчитан"
-_TRY_NOTFOUND_EN = "Player not found / no record counted"
+_TRY_ERRMSG_KEY = 'err_wrong_form'
 
 
 def _simulate(which, player_name, records, blank, rc_only=False):
@@ -377,7 +450,7 @@ def _simulate(which, player_name, records, blank, rc_only=False):
     work = top.copy()
     if blank:
         new_id = int(work['id'].max()) + 1 if work['id'].notna().any() else 1
-        row = [player_name] + [botapp.no_level] * num + ['Неизвестно', len(work) + 1, 'Yes' if rc_only else '', new_id]
+        row = [player_name] + [botapp.no_level] * num + ['Unknown', len(work) + 1, 'Yes' if rc_only else '', new_id]
         work.loc[len(work)] = row
     out = ""
     changed = None
@@ -399,7 +472,10 @@ def _simulate(which, player_name, records, blank, rc_only=False):
     if changed is not None:
         work = botapp.sort_list(work)
         new_index = work.loc[work['player'].str.lower() == changed['player'].lower()].index[0]
-        out = botapp.format_response(new_index, changed, num)
+        pts = botapp.main_formula(botapp.get_places(changed, num))
+        points_limit = botapp.SETS[botapp._current_set_name].cfg.get('POINTS_LIMIT')
+        place_override = "Above points limit:" if (points_limit is not None and pts > points_limit) else None
+        out = botapp.format_response(new_index, changed, num, place_override=place_override)
     return out
 
 
@@ -407,7 +483,7 @@ def _run_try(combined, fixed_name, rc_only=False):
     # Mirrors try_command / try_new_command parsing exactly: split on ',',
     # first item is the name (or the fixed 'Player'), rest are records.
     if not combined.strip():
-        return {'ws': '', 'err': _TRY_ERRMSG, 'rc_only': rc_only}
+        return {'ws': '', 'err': _TRY_ERRMSG_KEY, 'rc_only': rc_only}
     if fixed_name is None:
         items = [el.strip() for el in combined.split(',')]
         player_name, raw = items[0], items[1:]
@@ -427,7 +503,7 @@ def _try_result_context(result):
         return {}
     ctx = {'err': None, 'ws': None, 'notfound': False}
     if result['err']:
-        ctx['err'] = _TRY_ERRMSG_EN if result['err'] == _TRY_ERRMSG else result['err']
+        ctx['err'] = t(result['err'], g.lang)
         return ctx
     if result['ws']:
         ctx['ws'] = [p for p in result['ws'].split('\n') if p]
@@ -447,9 +523,9 @@ def try_view(set_name):
             level_names = _level_names()
             if 'player' in request.args or 'records' in request.args:
                 result = _run_try(f"{player},{records}", None, rc_only=rc_only)
-            key = ('try', set_name, player, records, rc_only)
+            key = ('try', set_name, player, records, rc_only, g.lang)
             return _cached(key, lambda: render_template('try.html', sets=_sets_nav(), set_name=set_name,
-                                                        label=botapp._set_label(botapp.SETS[set_name]),
+                                                        label=botapp._set_label(botapp.SETS[set_name], g.lang),
                                                         mode='try', player=player, records=records,
                                                         level_names=level_names, rc_only=rc_only,
                                                         **_try_result_context(result)))
@@ -465,9 +541,9 @@ def trynew_view(set_name):
             level_names = _level_names()
             if 'records' in request.args:
                 result = _run_try(records, 'Player', rc_only=rc_only)
-            key = ('trynew', set_name, records, rc_only)
+            key = ('trynew', set_name, records, rc_only, g.lang)
             return _cached(key, lambda: render_template('try.html', sets=_sets_nav(), set_name=set_name,
-                                                        label=botapp._set_label(botapp.SETS[set_name]),
+                                                        label=botapp._set_label(botapp.SETS[set_name], g.lang),
                                                         mode='trynew', player='Player', records=records,
                                                         level_names=level_names, rc_only=rc_only,
                                                         **_try_result_context(result)))
@@ -475,6 +551,167 @@ def trynew_view(set_name):
 
 def rules_view():
     return render_template('rules.html', sets=_sets_nav())
+
+
+_LOG_TAIL_LINES = 1000
+
+
+def _read_log_lines():
+    """Read the last _LOG_TAIL_LINES INFO lines from log.txt."""
+    lines = []
+    try:
+        with open(botapp.log_path, 'r', encoding='utf-8') as f:
+            lines = [line for line in f.readlines()[-_LOG_TAIL_LINES:]
+                     if '[INFO]' in line]
+    except FileNotFoundError:
+        lines = []
+    return lines
+
+
+def admin_view():
+    # Telegram OAuth verification placeholder.
+    # When the Telegram Login Widget is implemented, verify the signed
+    # payload here; reject unauthenticated requests with 403.
+    return render_template('admin.html', sets=_sets_nav(), log_lines=_read_log_lines())
+
+
+def admin_login():
+    if request.method == 'GET':
+        return render_template('admin_login.html', sets=_sets_nav())
+    data = request.get_json(silent=True) or request.form
+    telegram_id = _verify_telegram_oauth(data, botapp.TOKEN)
+    if telegram_id is None:
+        return {'error': 'Invalid OAuth data'}, 403
+    if telegram_id not in botapp.ADMINS:
+        return {'error': 'Not an admin'}, 403
+    session['telegram_id'] = telegram_id
+    username = data.get('username') or ''
+    first = data.get('first_name') or ''
+    last = data.get('last_name') or ''
+    name = username or (first + ' ' + last).strip() or str(telegram_id)
+    session['telegram_username'] = name
+    return {'ok': True}
+
+
+def admin_logout():
+    session.pop('telegram_id', None)
+    return redirect(url_for('index'))
+
+
+def admin_log():
+    """Return recent log lines as JSON for the admin panel log field."""
+    if _current_admin_id() not in botapp.ADMINS:
+        return {'error': 'Not authenticated'}, 403
+    return {'log_lines': _read_log_lines()}
+
+
+def _current_admin_id():
+    return session.get('telegram_id')
+
+
+def admin_exec():
+    """Execute a Telegram bot command from the web admin panel.
+
+    Finds the registered handler for the command and calls it directly with a
+    fake message object — the handler runs unchanged (@admin_only, @locked,
+    _admin_snapshot, ...). _reply is temporarily replaced with a capture
+    function so output is returned as JSON instead of being sent to a real
+    Telegram chat.
+    """
+    if _current_admin_id() not in botapp.ADMINS:
+        return {'error': 'Not authenticated'}, 403
+
+    data = request.get_json(silent=True) or {}
+    command_text = (data.get('command') or '').strip()
+    if not command_text:
+        return {'error': 'No command provided'}, 400
+
+    # Parse command name (first token after /)
+    parts = command_text.split()
+    cmd_name = parts[0].lstrip('/') if parts else ''
+
+    # Commands blocked from web execution (use Telegram instead).
+    _WEB_BLOCKED_CMDS = {'rc', 'w', 'world', 'list', 'c', 'country'}
+    if cmd_name in _WEB_BLOCKED_CMDS:
+        return {'output': [f'Команда /{cmd_name} недоступна из веб-панели']}
+
+    # Find the registered handler for this command.
+    handler = None
+    for h in botapp.bot.message_handlers:
+        cmds = h.get('filters', {}).get('commands', [])
+        if cmd_name in cmds:
+            handler = h['function']
+            break
+
+    if handler is None:
+        return {'output': [f'Команда /{cmd_name} не найдена']}
+
+    tg_id = _current_admin_id()
+
+    # Fake Telegram message — handlers read message.text, message.from_user.id,
+    # message.chat.id (via _reply, which we capture). content_type is needed for
+    # telebot-style filter matching, though we bypass it by calling directly.
+    from types import SimpleNamespace
+
+    tg_username = session.get('telegram_username') or str(tg_id)
+
+    fake_message = SimpleNamespace(
+        text=command_text,
+        content_type='text',
+        from_user=SimpleNamespace(id=tg_id, username=tg_username, first_name=tg_username),
+        chat=SimpleNamespace(id=tg_id, type='private'),
+    )
+
+    captured = []
+    original_reply = botapp._reply
+
+    def capture_reply(message, text, **kwargs):
+        if isinstance(text, str):
+            captured.append(text)
+            # Also feed admin_only's output buffer so _cmd_log_end logs it.
+            if botapp._cmd_log_outputs is not None:
+                botapp._cmd_log_outputs.append(text)
+        return None
+
+    botapp._reply = capture_reply
+    try:
+        if cmd_name == 'set':
+            # /set changes the active set; persist it for subsequent web
+            # commands instead of restoring via use_set.
+            with botapp.data_lock:
+                handler(fake_message)
+            botapp.default_set_name = botapp._current_set_name
+        else:
+            with botapp.use_set(botapp.default_set_name):
+                handler(fake_message)
+    except Exception:  # noqa: BLE001 — surface the error as output instead of 500
+        captured.append('Ошибка выполнения команды')
+    finally:
+        botapp._reply = original_reply
+
+    return {'output': captured, 'log_lines': _read_log_lines()}
+
+
+def dev_login():
+    """Dev-only: log in as a Telegram admin without the OAuth widget.
+
+    Only enabled when FLASK_ENV=development. Accepts ?tg_id=<telegram_id>
+    or a form POST with tg_id.
+    """
+    if os.environ.get('FLASK_ENV') != 'development':
+        abort(404)
+    tg_id = request.args.get('tg_id') or request.form.get('tg_id')
+    if not tg_id:
+        return render_template('dev_login.html', sets=_sets_nav())
+    try:
+        tg_id = int(tg_id)
+    except ValueError:
+        return {'error': 'Invalid tg_id'}, 400
+    if tg_id not in botapp.ADMINS:
+        return {'error': 'Not an admin'}, 403
+    session['telegram_id'] = tg_id
+    session['telegram_username'] = request.form.get('username') or str(tg_id)
+    return redirect(url_for('admin'))
 
 
 def health_view():
@@ -588,7 +825,7 @@ def _req_submit():
         return render_template(
             'req.html', sets=_sets_nav(),
             done=False, name=raw_name, prompt=True,
-            prompt_text='Please type your request:'), 200
+            prompt_text=t('req_desc', g.lang)), 200
     key = _client_key()
     with botapp.data_lock:
         now = time.time()
@@ -641,18 +878,25 @@ def search_view(set_name):
                 lmask = botapp.levels['level'].astype(str).str.lower().str.contains(m, na=False, regex=False)
                 level_to_index = getattr(botapp, 'level_to_index', {})
                 for idx in botapp.levels[lmask].index:
-                    levels_hits.append({'num': int(idx) + 1,
+                    num = int(idx) + 1
+                    if num > botapp.levels_num:
+                        continue
+                    levels_hits.append({'num': num,
                                         'name': str(botapp.levels.loc[idx, 'level'])})
+                    if len(levels_hits) >= _SEARCH_CAP:
+                        break
                 if 'splevel' in botapp.special_levels.columns:
                     smask = botapp.special_levels['splevel'].astype(str).str.lower().str.contains(m, na=False, regex=False)
                     for _, row in botapp.special_levels[smask].iterrows():
                         normal = str(row['level']) if 'level' in row.index and pd.notna(row['level']) else None
                         levels_hits.append({'num': (level_to_index.get(normal) + 1) if normal and level_to_index.get(normal) is not None else None,
                                             'name': str(row['splevel'])})
+                        if len(levels_hits) >= _SEARCH_CAP:
+                            break
         return render_template('search.html', sets=_sets_nav(), set_name=set_name,
-                               label=botapp._set_label(botapp.SETS[set_name]),
+                               label=botapp._set_label(botapp.SETS[set_name], g.lang),
                                q=q, players=players,
                                levels_hits=levels_hits, truncated=truncated)
 
     with botapp.data_lock:
-        return _cached(('search', set_name, q), build)
+        return _cached(('search', set_name, q, g.lang), build)

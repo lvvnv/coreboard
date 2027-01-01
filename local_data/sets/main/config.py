@@ -1,4 +1,5 @@
 SET_NAME = "Classic board"
+SET_NAME_RU = "Общий топ"
 LEVELS_NUM = 300
 POINTS_LIMIT = 250
 MOBILE_MSG = False

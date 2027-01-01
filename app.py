@@ -9,6 +9,7 @@ import sqlite3
 import re
 import threading
 import contextlib
+import functools
 import importlib.util
 import shutil
 import unicodedata
@@ -42,6 +43,7 @@ def _load_env(path='.env'):
 current_dir = os.path.dirname(os.path.abspath(__file__))
 _load_env()
 TOKEN = os.environ.get('TOKEN', '')
+BOT_USERNAME = "gdratingbot"
 
 # Per-set values, swapped in by activate() on startup. Defaults below are
 # only pre-activation placeholders / fallbacks for missing optional keys.
@@ -73,6 +75,7 @@ rujson_path = os.path.join(data_dir, 'ru.json')
 
 logger = logging.getLogger('gdstats')
 logger.setLevel(logging.INFO)
+logger.handlers.clear()
 _log_format = logging.Formatter(
     '%(asctime)s [%(levelname)s] %(message)s', datefmt='%Y-%m-%d %H:%M:%S'
 )
@@ -203,8 +206,6 @@ def _get_country_info_uncached(query: str) -> dict:
 commands_message = '''
 Важные команды:
 /help - показать команды
-/save - сохранить изменения
-/reset - сбросить несохраненные изменения
 /backup - сделать бэкап
 /add Player, Record, [Link], Record2, [Link2] - внести рекорды игроку и сделать сообщение
 /vadd Player, Level, [Link] - то же самое, но с текстом о верификации
@@ -231,10 +232,11 @@ commands_message = '''
 /leveldelete 228 - удалить уровень номер 228
 /levelmove 228 239 - перенести уровень номер 228 на позицию 239
 /levelrename 228 Silent Aeternus - переименовать уровень с позиции 228 в Silent Aeternus
-/splevels - вывести особые уровни
-/spleveladd The Human Limit, GRIEF - приравнять особый уровень The Human Limit к уровню GRIEF
-/splevelmove The Human Limit, GRIEF - перепривязать особый уровень The Human Limit к уровню GRIEF
-/spleveldelete Silent Aeternus - удалить из списка особых уровень SIlent Aeternus
+/splevels - вывести приравненные уровни
+/spleveladd The Human Limit, GRIEF - приравнять приравненный уровень The Human Limit к уровню GRIEF
+/splevelmove The Human Limit, GRIEF - перепривязать приравненный уровень The Human Limit к уровню GRIEF
+/splevelrename The Human Limit, The Human Limit v2 - переименовать приравненный уровень
+/spleveldelete The Human Limit - удалить из списка приравненных уровень The Human Limit
 /fullsort - отсортировать все топы после изменений в листе
 
 Команды для топов игроков:
@@ -254,7 +256,8 @@ commands_message = '''
 '''
 
 user_message = '''
-GD Stats Bot by @lvvnv and @ksojeweu
+Coreboard Bot от @lvvnv и @ksojeweu
+Сайт: http://coreboard.pythonanywhere.com/
 Мой канал с GD статистикой и новостями про бота: @gdstats
 
 /help - показать доступные команды
@@ -262,14 +265,10 @@ GD Stats Bot by @lvvnv and @ksojeweu
 /req - предложить рекорд
 /rc - вывести топ РК
 /list - вывести топ мира
-/p - показать профиль слеера
+/p Player1 - показать профиль игрока Player1
 /c Россия - вывести топ игроков из страны Россия
-/try Player1, Level1 - посмотреть место игрока Player1, если он пройдет уровень Level1
-/try Player1, Level1 87% - посмотреть место игрока Player1, если он поставит 87% на уровне Level1
-/try Player1, Level1, Level2 X%, Level3 - посмотреть место игрока Player1 с несколькими новыми рекордами
+/try Player1, Level1, Level2 87%, Level3 - посмотреть место игрока Player1 с несколькими новыми рекордами
 /trynew Level1, Level2 87%, Level3 - посмотреть место нового игрока с несколькими рекордами
-
-Сайт со статистикой: http://coreboard.pythonanywhere.com/
 '''
 
 help_message = '/help - посмотреть команды'
@@ -472,6 +471,7 @@ def _load_set_config(name):
             raise SystemExit(f"sets/{name}/config.py must define LEVELS_NUM")
         else:
             cfg[key] = globals().get(key, '')
+    cfg['SET_NAME_RU'] = getattr(mod, 'SET_NAME_RU', name) or name
     cfg['SET_NAME'] = getattr(mod, 'SET_NAME', name) or name
     return cfg
 
@@ -541,6 +541,8 @@ def deactivate(name):
     ds = SETS[name]
     ds.levels, ds.world, ds.special_levels = levels, world, special_levels
     ds.level_to_index, ds.special_to_normal = level_to_index, special_to_normal
+    ds.level_name_lower, ds.splevel_name_lower = level_name_lower, splevel_name_lower
+    ds.country_canonical, ds.country_variants = country_canonical, country_variants
 
 @contextlib.contextmanager
 def use_set(name):
@@ -614,10 +616,6 @@ def _set_for_update(update):
         return default_set_name
     return get_chat_set(chat_id)
 
-def reload_current_set():
-    load_set(_current_set_name)
-    activate(_current_set_name)
-
 discover_sets()
 default_set_name = _resolve_default_set()
 _ensure_state_files()
@@ -656,6 +654,8 @@ def _reply(message, text, **kwargs):
     for text over 4096 chars. Long text is split into chunks; a reply target
     that Telegram rejects falls back to a plain chat message.
     """
+    if _cmd_log_outputs is not None and isinstance(text, str):
+        _cmd_log_outputs.append(text)
     if isinstance(text, str) and len(text) > _TG_MAX_LEN:
         result = None
         for chunk in _split_text(text):
@@ -676,12 +676,48 @@ def _reply_one(message, text, **kwargs):
         logger.warning("send_message fallback failed: %s", e)
         return None
 
+_admin_snapshot_enabled_global = True
+
+
+def _admin_snapshot(handler=None, *, snapshot=True):
+    """Snapshot the DB after a mutating admin command returns normally.
+
+    Every mutating admin command persists itself, so there is no save/reset
+    step left. The snapshot runs on normal return —
+    validation failures return early before mutating anything, so the file is
+    rewritten from the same in-memory state (harmless, no-op). Read-only or
+    dry-run commands pass snapshot=False. Exceptions propagate without
+    snapshotting.
+    """
+    if handler is None:
+        def decorate(fn):
+            fn._snapshot_by_default = snapshot
+            return fn
+        return decorate
+
+    @functools.wraps(handler)
+    def wrapper(message):
+        result = handler(message)
+        if _admin_snapshot_enabled_global and getattr(handler, '_snapshot_by_default', True):
+            _snapshot_db(db_path)
+        return result
+    return wrapper
+
+def _admin_snapshot_enabled(handler):
+    """Opt out of implicit snapshotting for read-only / dry-run commands."""
+    handler._snapshot_by_default = False
+    return handler
+
 def admin_only(handler):
     def wrapper(message):
         if message.from_user.id not in ADMINS:
             _reply(message, "Команда для админов, доступ запрещен")
             return
-        return handler(message)
+        _cmd_log_begin(message)
+        try:
+            return handler(message)
+        finally:
+            _cmd_log_end()
     return wrapper
 
 data_lock = threading.RLock()
@@ -695,6 +731,31 @@ def locked(handler):
 # Single choke point for ALL update processing (webhook + polling):
 # every update runs under the data lock with ITS chat's set swapped in.
 _bot_process_new_updates = bot.process_new_updates
+
+_cmd_log_prefix = None
+_cmd_log_outputs = None
+_CMD_LOG_MAX = 500
+
+def _cmd_log_begin(message):
+    global _cmd_log_prefix, _cmd_log_outputs
+    user = getattr(message, 'from_user', None)
+    text = getattr(message, 'text', None)
+    if user is None or not text:
+        return
+    name = getattr(user, 'username', None) or getattr(user, 'first_name', '') or ''
+    _cmd_log_prefix = f"{name} ({user.id}), {_current_set_name}"
+    _cmd_log_outputs = []
+    raw = text if len(text) <= _CMD_LOG_MAX else text[:_CMD_LOG_MAX] + '…'
+    log(f"{_cmd_log_prefix}: {raw}")
+
+def _cmd_log_end():
+    global _cmd_log_prefix, _cmd_log_outputs
+    if _cmd_log_prefix is None:
+        return
+    log(f"{_cmd_log_prefix}: " + "\n".join(_cmd_log_outputs))
+    _cmd_log_prefix = None
+    _cmd_log_outputs = None
+
 def _process_new_updates(updates):
     with data_lock:
         for update in updates:
@@ -721,22 +782,6 @@ def help_command(message):
 
     _reply(message, commands_message)
 
-@bot.message_handler(commands=['save'])
-@admin_only
-@locked
-def save_command(message):
-    _snapshot_db(db_path)
-    _reply(message, "Изменения сохранены")
-    log('save')
-
-@bot.message_handler(commands=['reset'])
-@admin_only
-@locked
-def reset_command(message):
-    reload_current_set()
-    _reply(message, "Изменения сброшены")
-    log('reset')
-
 @bot.message_handler(commands=['backup'])
 @admin_only
 @locked
@@ -751,6 +796,19 @@ def backup_command(message):
 @bot.message_handler(commands=['set', 'mode', 'bot'])
 def set_command(message):
     chat_id = message.chat.id
+    parts = message.text.split()[1:]
+    if parts:
+        name = parts[0].strip()
+        if name not in SETS:
+            _reply(message, f"Топ {name} не найден! 🚫")
+            return
+        if name == get_chat_set(chat_id):
+            _reply(message, f"Топ {name} уже выбран ✅")
+            return
+        switch_chat_set(chat_id, name)
+        _reply(message, f"Топ переключён на {name} ✅")
+        return
+
     current = get_chat_set(chat_id)
     _reply(
         message,
@@ -758,8 +816,10 @@ def set_command(message):
         reply_markup=_set_menu_keyboard(current)
     )
 
-def _set_label(ds):
-    return ds.cfg.get('SET_NAME', ds.name) or ds.name
+def _set_label(ds, lang=None):
+    if lang == 'ru':
+        return ds.cfg.get('SET_NAME_RU', ds.cfg.get('SET_NAME', ds.name)) or ds.name
+    return ds.cfg.get('SET_NAME', ds.name)
 
 _SET_MENU_TEXT = "Изменить топ"
 
@@ -783,7 +843,7 @@ def _handle_set_button(call):
         bot.answer_callback_query(call.id, "Топ не найден! 🚫")
         return
     if name == get_chat_set(chat_id):
-        bot.answer_callback_query(call.id, f"Топ {_set_label(SETS[name])} уже выбран")
+        bot.answer_callback_query(call.id, f"{_set_label(SETS[name])} уже выбран")
         return
     try:
         switch_chat_set(chat_id, name)
@@ -1062,6 +1122,7 @@ def sp_levels_command(message):
 @bot.message_handler(commands=['leveladd', 'level_add', 'addlevel'])
 @admin_only
 @locked
+@_admin_snapshot
 def level_add_command(message):
     global levels
 
@@ -1110,11 +1171,11 @@ def level_add_command(message):
 
     msg = f"Уровень {name} внесен на позицию {index}"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 @bot.message_handler(commands=['spleveladd', 'specialleveladd'])
 @admin_only
 @locked
+@_admin_snapshot
 def sp_level_add_command(message):
     global levels, special_levels
 
@@ -1162,11 +1223,11 @@ def sp_level_add_command(message):
 
     msg = f"Уровень {spname} приравнен к уровню {name}"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 @bot.message_handler(commands=['splevelmove', 'sp_level_move', 'movespilevel', 'speciallevelmove'])
 @admin_only
 @locked
+@_admin_snapshot
 def sp_level_move_command(message):
     global special_levels
 
@@ -1210,11 +1271,48 @@ def sp_level_move_command(message):
 
     msg = f"Уровень {spname} перепривязан с {old_level} на {new_level}"
     _reply(message, f"{msg}✅")
-    log(msg)
+
+@bot.message_handler(commands=['splevelrename', 'sp_level_rename', 'renamespilevel', 'speciallevelrename'])
+@admin_only
+@locked
+@_admin_snapshot
+def sp_level_rename_command(message):
+    global special_levels
+
+    raw = ' '.join(message.text.split()[1:]).strip()
+    if not raw:
+        _reply(message, "Пожалуйста, укажите старое и новое название через запятую!\nПример: /splevelrename The Human Limit, The Human Limit v2")
+        return
+
+    if ',' not in raw:
+        _reply(message, "Формат: /splevelrename <старое название>, <новое название>\nПример: /splevelrename The Human Limit, The Human Limit v2")
+        return
+
+    old_name, new_name = raw.split(',', 1)
+    old_name = old_name.strip()
+    new_name = new_name.strip()
+
+    if not old_name or not new_name:
+        _reply(message, "Формат: /splevelrename <старое название>, <новое название>\nПример: /splevelrename The Human Limit, The Human Limit v2")
+        return
+
+    sp_matches = special_levels.loc[
+        special_levels['splevel'].astype(str).str.strip().str.lower() == old_name.lower()
+    ]
+    if sp_matches.empty:
+        _reply(message, f"Особый уровень {old_name} не найден! 🚫")
+        return
+
+    special_levels.loc[sp_matches.index[0], 'splevel'] = new_name
+    update_lookup_dictionaries()
+
+    msg = f"Особый уровень {old_name} теперь называется {new_name}"
+    _reply(message, f"{msg}✅")
 
 @bot.message_handler(commands=['level_delete', 'leveldelete', 'deletelevel'])
 @admin_only
 @locked
+@_admin_snapshot
 def level_delete_command(message):
     global levels
     args = message.text.split()[1:]
@@ -1239,12 +1337,12 @@ def level_delete_command(message):
 
     msg = f"Уровень {name} удален с позиции {index}"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 
 @bot.message_handler(commands=['spleveldelete', 'specialleveldelete'])
 @admin_only
 @locked
+@_admin_snapshot
 def sp_level_delete_command(message):
     global special_levels
     args = message.text.split()[1:]
@@ -1265,12 +1363,12 @@ def sp_level_delete_command(message):
 
     msg = f"Уровень {name} удален из списка особых"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 
 @bot.message_handler(commands=['level_move', 'levelmove', 'movelevel'])
 @admin_only
 @locked
+@_admin_snapshot
 def level_move_command(message):
     global levels
 
@@ -1308,11 +1406,11 @@ def level_move_command(message):
 
     msg = f"Уровень {name} перенесен с позиции {index1} на позицию {index2}"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 @bot.message_handler(commands=['level_rename', 'renamelevel', 'levelrename'])
 @admin_only
 @locked
+@_admin_snapshot
 def level_rename_command(message):
     global levels
     args = message.text.split()[1:]
@@ -1338,7 +1436,6 @@ def level_rename_command(message):
 
     msg = f"Уровень {old_name} теперь называется {name}"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 # Валидация T/t для /lp и /slp
 def _validate_tt(T, t):
@@ -1349,6 +1446,8 @@ def _validate_tt(T, t):
 
 @bot.message_handler(commands=['lp', 'levelpercent', 'level_percent', 'setlevelpercent'])
 @admin_only
+@locked
+@_admin_snapshot
 def level_percent(message):
     global levels
 
@@ -1422,11 +1521,12 @@ def level_percent(message):
 
     msg = f"Уровню {name} установлен эндинг процент {T_value}, лист процент {t_value}"
     _reply(message, f"{msg} ✅")
-    log(msg)
 
 
 @bot.message_handler(commands=['slp', 'splp', 'splevelpercent', 'sp_level_percent', 'speciallevelpercent'])
 @admin_only
+@locked
+@_admin_snapshot
 def sp_level_percent(message):
     global special_levels
 
@@ -1487,7 +1587,6 @@ def sp_level_percent(message):
 
     msg = f"Уровню {spname} установлен эндинг процент {T_value}, лист процент {t_value}"
     _reply(message, f"{msg} ✅")
-    log(msg)
 
 
 # Вспомогательные функции
@@ -1649,8 +1748,11 @@ def progress_formula(name: str):
 def level_place(name):
     # Проверяем, есть ли уровень в особых
     name = special_to_normal.get(name, name)
+    # level_name_lower хранит lowercase -> исходное имя, поэтому поиск
+    # нечувствителен к регистру; level_to_index хранит исходное имя.
+    normal = level_name_lower.get(name.lower(), name)
     # Возвращает 1-базированное место уровня (как раньше, когда row 0 был dummy)
-    idx = level_to_index.get(name)
+    idx = level_to_index.get(normal)
     if idx is None:
         return levels_num
     return idx + 1
@@ -1724,9 +1826,10 @@ def score_frame(df):
 
 
 # Вывод строки с данными игрока
-def format_response(i, value, num):
+def format_response(i, value, num, place_override=None):
     country_info = get_country_info(value['country'])
-    s = f"{i+1}) {country_info['flag']}{value['player']} ("
+    place_str = place_override if place_override is not None else f"{i+1})"
+    s = f"{place_str} {country_info['flag']}{value['player']} ("
 
     places = get_places(value, num)
 
@@ -2009,7 +2112,7 @@ def _top_list(message, label=None):
 
     begin = 0
     end = len(top)
-    err1 = err2 = "Wrong numbers for command\n\nНеверные номера для команды"
+    err = "Неверные номера для команды"
 
     if not args:
         pass
@@ -2017,20 +2120,20 @@ def _top_list(message, label=None):
         try:
             end = int(args[0])
         except ValueError:
-            _reply(message, err1)
+            _reply(message, err)
             return
         if end < 1 or end > len(top):
-            _reply(message, err1)
+            _reply(message, err)
             return
     else:
         try:
             begin = int(args[0]) - 1
             end = int(args[1])
         except ValueError:
-            _reply(message, err2)
+            _reply(message, err)
             return
         if end < 1 or end > len(top) or begin < 0 or begin >= len(top) or begin >= end:
-            _reply(message, err2)
+            _reply(message, err)
             return
 
     generate_page(message, top, begin, end)
@@ -2040,7 +2143,7 @@ def _slayer_profile(message):
     args = message.text.split()[1:]
 
     if not args:
-        _reply(message, "Type the name after the command\n\nУкажите ник после команды")
+        _reply(message, "Укажите ник после команды")
         return
 
     try:
@@ -2049,7 +2152,7 @@ def _slayer_profile(message):
         index = _first_player_match(' '.join(args))
 
     if index is None or index < 0 or index >= len(top):
-        _reply(message, "Not found | Слеер не найден!")
+        _reply(message, "Слеер не найден!")
         return
 
     player = top.loc[index]
@@ -2078,7 +2181,7 @@ def _slayer_profile(message):
     s_en += f"Player's best ever place: {player['best_place']}\n"
 
     points = compare_row(player)
-    s += f"Oчки: {points:.2f}\n"
+    s += f"Очки: {points:.2f}\n"
     s_en += f"Points: {points:.2f}\n"
     levels_list = []
     for i in range(1, FORMULA_NUM+1):
@@ -2089,7 +2192,7 @@ def _slayer_profile(message):
     s += "Рекорды: " + levels_text
     s_en += "Records: " + levels_text
 
-    _reply(message, f"{s_en}\n\n{s}")
+    _reply(message, f"{s}")
 
 def _slayer_add(message):
     """Add a slayer, optionally with a country.
@@ -2131,7 +2234,6 @@ def _slayer_add(message):
     else:
         msg = f"Игрок {name} добавлен в топ. Номер {len(top)}"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 def _slayer_country(message):
     top = world
@@ -2160,7 +2262,6 @@ def _slayer_country(message):
 
     msg = f"Игрок {name} теперь представляет страну {country}"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 def _slayer_delete(message):
     top = world
@@ -2181,7 +2282,6 @@ def _slayer_delete(message):
 
     msg = f"Слеер {name} удален с позиции {index+1}"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 def _slayer_rename(message):
     top = world
@@ -2210,14 +2310,12 @@ def _slayer_rename(message):
 
     msg = f"У игрока {old_name} теперь ник {new_name}"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 
 def _slayer_sort(message):
     _set_top_df(sort_list(world))
     msg = f"Топ отсортирован"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 
 def _join_achievements(parts):
@@ -2351,6 +2449,7 @@ def world_slayer_command(message):
 @bot.message_handler(commands=['worldslayeradd', 'wsa', 'rcslayeradd', 'rcsa', 'rsa', 'slayeradd', 'sa'])
 @admin_only
 @locked
+@_admin_snapshot
 def world_slayer_add_command(message):
     _slayer_add(message)
 
@@ -2363,12 +2462,14 @@ def world_slayer_country_command(message):
 @bot.message_handler(commands=['worldslayerdelete', 'wsd', 'rcslayerdelete', 'rcsd', 'rsd', 'sd'])
 @admin_only
 @locked
+@_admin_snapshot
 def world_slayer_delete_command(message):
     _slayer_delete(message)
 
 @bot.message_handler(commands=['worldslayerrename', 'wsr', 'rcslayerrename', 'rcsr', 'rsr', 'sr'])
 @admin_only
 @locked
+@_admin_snapshot
 def world_slayer_rename_command(message):
     _slayer_rename(message)
 
@@ -2376,6 +2477,7 @@ def world_slayer_rename_command(message):
 @bot.message_handler(commands=['wsort', 'sort'])
 @admin_only
 @locked
+@_admin_snapshot
 def world_sort_command(message):
     _slayer_sort(message)
 
@@ -2383,7 +2485,7 @@ def world_sort_command(message):
 def country_top_command(message):
     args = message.text.split()[1:]
     if not args:
-        _reply(message, "Type country name after /country\n\nУкажите страну после /country")
+        _reply(message, "Укажите страну")
         return
 
     country = ' '.join(args)
@@ -2391,7 +2493,7 @@ def country_top_command(message):
 
     top = country_top(country)
     if len(top) == 0:
-        _reply(message, "Players not found\n\nИгроков не найдено")
+        _reply(message, "Игроков не найдено")
         return
 
     generate_page(message, top, 0, len(top))
@@ -2555,6 +2657,7 @@ def _fulladd_one(player_name, record):
 @bot.message_handler(commands=['fulladd', 'post', 'add', 'vadd', 'newadd'])
 @admin_only
 @locked
+@_admin_snapshot
 def full_add_command(message):
     """Add one or more records to a player.
 
@@ -2664,6 +2767,10 @@ def full_add_command(message):
                 _reply(message, f"Рекорд {record} уже есть, пропускаю 🚫")
                 continue
 
+            # Save old records to detect whether the new one actually
+            # displaced something or was dropped (worse than all 6).
+            old_records = tuple(player[f'level{i}'] for i in range(1, RECORDS_NUM + 1))
+
             record_to_store = f"{record}|{yt_link}" if yt_link else record
             player = sort_records(player, new_record=record_to_store)
 
@@ -2685,7 +2792,6 @@ def full_add_command(message):
         if done:
             s = format_response(world_index, player, RECORDS_NUM)
             _reply(message, s)
-            log(s + " + Топ мира отсортирован")
 
             if is_rc:
                 rc_top = world[world.get('in_rc', '') == 'Yes'].reset_index(drop=True).copy()
@@ -2716,12 +2822,6 @@ def full_add_command(message):
     if not found_world:
         _reply(message, "Ничего не добавлено")
         return
-
-    if added_world:
-        _snapshot_db(db_path)
-
-    _reply(message, "Изменения сохранены")
-    log('save')
 
 
 def _parse_record_parts(parts, verify):
@@ -2868,6 +2968,7 @@ def repost_command(message):
 @bot.message_handler(commands=['addlink', 'setlink'])
 @admin_only
 @locked
+@_admin_snapshot
 def add_link_command(message):
     """Add a link to an existing record.
 
@@ -2932,15 +3033,14 @@ def add_link_command(message):
     world.loc[index] = player
     world = sort_list(world)
     _set_top_df(world)
-    _snapshot_db(db_path)
 
     _reply(message, f"Ссылка добавлена к рекорду {record}! ✅")
-    log(f'addlink: player={player_name} record={record} link={link}')
 
 
 @bot.message_handler(commands=['deletelink', 'removelink'])
 @admin_only
 @locked
+@_admin_snapshot
 def delete_link_command(message):
     """Remove a link from an existing record.
 
@@ -3001,7 +3101,6 @@ def delete_link_command(message):
     _snapshot_db(db_path)
 
     _reply(message, f"Ссылка удалена с рекорда {record}! ✅")
-    log(f'deletelink: player={player_name} record={record}')
 
 
 def _looks_like_level_id(value):
@@ -3018,6 +3117,7 @@ def _looks_like_level_id(value):
 @bot.message_handler(commands=['autofulladd', 'autoadd'])
 @admin_only
 @locked
+@_admin_snapshot
 def autofulladd_command(message):
     """Add records from gl-ext missing-achievements JSON(s), one by one,
     matching players by id and attaching video links to records.
@@ -3193,12 +3293,12 @@ def autofulladd_command(message):
     if load_errors:
         _reply(message, "Не удалось загрузить:\n" + "\n".join(load_errors))
 
-    log('autoadd')
 
 
 @bot.message_handler(commands=['addnewplayers', 'autoaddplayers'])
 @admin_only
 @locked
+@_admin_snapshot
 def autoaddplayers_command(message):
     """Add new players from the missing-players JSON(s) into the world table.
 
@@ -3335,7 +3435,6 @@ def autoaddplayers_command(message):
             first_records.append((pid, *first))
 
     world = sort_list(world)
-    _snapshot_db(db_path)
 
     if not nomsg:
         lines = []
@@ -3374,6 +3473,7 @@ def autoaddplayers_command(message):
 @bot.message_handler(commands=['autodeleteplayers'])
 @admin_only
 @locked
+@_admin_snapshot
 def autodeleteplayers_command(message):
     """Delete players whose score (geometric mean of best places) is above
     POINTS_LIMIT from config. Higher score = weaker player.
@@ -3423,7 +3523,6 @@ def autodeleteplayers_command(message):
     top = top.drop(deleted_idx).reset_index(drop=True)
     top = sort_list(top)
     _set_top_df(top)
-    _snapshot_db(db_path)
 
     if not nomsg:
         lines = [f"Удалено: {len(deleted)} (лимит очков {limit})"]
@@ -3435,6 +3534,7 @@ def autodeleteplayers_command(message):
 
 @bot.message_handler(commands=['adminadd', 'addadmin'])
 @locked
+@_admin_snapshot
 def admin_add_command(message):
     """Add a user ID to the admins list. Owner only."""
     if OWNER_ID is None or message.from_user.id != OWNER_ID:
@@ -3459,11 +3559,11 @@ def admin_add_command(message):
     ADMINS.append(uid)
     _save_admins()
     _reply(message, f"Пользователь {uid} добавлен в админы")
-    log(f'admin_add: added={uid}')
 
 
 @bot.message_handler(commands=['admindelete', 'removeadmin', 'deladmin'])
 @locked
+@_admin_snapshot
 def admin_delete_command(message):
     """Remove a user ID from the admins list. Owner only."""
     if OWNER_ID is None or message.from_user.id != OWNER_ID:
@@ -3492,12 +3592,12 @@ def admin_delete_command(message):
     ADMINS.remove(uid)
     _save_admins()
     _reply(message, f"Пользователь {uid} удалён из админов")
-    log(f'admin_delete: removed={uid}')
 
 
 @bot.message_handler(commands=['autoaddlinks', 'addvideos', 'autoaddvideos'])
 @admin_only
 @locked
+@_admin_snapshot
 def addvideos_command(message):
     """Add video links to records.
 
@@ -3640,6 +3740,7 @@ def addvideos_command(message):
 @bot.message_handler(commands=['delete', 'deletemany', 'del'])
 @admin_only
 @locked
+@_admin_snapshot
 def delete_many_command(message):
     """Delete records from a player, mirroring /add.
 
@@ -3688,16 +3789,13 @@ def delete_many_command(message):
             new_index = world.loc[world['player'].str.lower() == player['player'].lower()].index[0]
             s = format_response(new_index, player, RECORDS_NUM)
             _reply(message, s)
-            log(s + " + Топ мира отсортирован")
             any_deleted = True
 
         except IndexError:
             pass
 
     if any_deleted:
-        _snapshot_db(db_path)
         _reply(message, "Изменения сохранены")
-        log('save')
     else:
         _reply(message, "Ничего не удалено")
 
@@ -3741,7 +3839,7 @@ def try_command(message):
     global world
 
     args = message.text.split()[1:]
-    errmsg = "Wrong command format\n\nНеверный формат команды"
+    errmsg = "Неверный формат команды"
 
     if not args:
         _reply(message, errmsg)
@@ -3812,14 +3910,12 @@ def try_command(message):
         new_index = world_copy.loc[world_copy['player'].str.lower() == changed_world['player'].lower()].index[0]
         ws = format_response(new_index, changed_world, RECORDS_NUM)
 
-    if rcs != "":
-        _reply(message, f"В топе РК: {rcs}")
-
     if ws != "":
-        _reply(message, f"Player position with record: {ws}")
-
+        _reply(message, f"{ws}")
+    if rcs != "":
+        _reply(message, f"{rcs}(в топе РК)")
     if rcs == "" and ws == "":
-        _reply(message, "Player not found / no record counted\n\nИгрок не найден / ни один рекорд не засчитан")
+        _reply(message, "Игрок не найден / ни один рекорд не засчитан")
 
 
 @bot.message_handler(commands=['trynew'])
@@ -3828,7 +3924,7 @@ def try_new_command(message):
     global world
 
     args = message.text.split()[1:]
-    errmsg = "Wrong command format\n\nНеверный формат команды"
+    errmsg = "Неверный формат команды"
 
     if not args:
         _reply(message, errmsg)
@@ -3910,26 +4006,33 @@ def try_new_command(message):
 
     # Only the rank after the last counted record is reported, so the top is
     # sorted once here instead of once per record (sort_list rescans every row).
+    points_limit = SETS[_current_set_name].cfg.get('POINTS_LIMIT')
+
     if changed_rc is not None:
         rc_copy = sort_list(rc_copy)
         new_index = rc_copy.loc[rc_copy['player'].str.lower() == changed_rc['player'].lower()].index[0]
-        s = format_response(new_index, changed_rc, RECORDS_NUM)
+        rc_points = main_formula(get_places(changed_rc, RECORDS_NUM))
+        place_override = "Превышен лимит очков:" if (points_limit is not None and rc_points > points_limit) else None
+        s = format_response(new_index, changed_rc, RECORDS_NUM, place_override=place_override)
 
     if changed_world is not None:
         world_copy = sort_list(world_copy)
         new_index = world_copy.loc[world_copy['player'].str.lower() == changed_world['player'].lower()].index[0]
-        ws = format_response(new_index, changed_world, RECORDS_NUM)
+        ws_points = main_formula(get_places(changed_world, RECORDS_NUM))
+        place_override = "Превышен лимит очков:" if (points_limit is not None and ws_points > points_limit) else None
+        ws = format_response(new_index, changed_world, RECORDS_NUM, place_override=place_override)
 
     if ws != "":
-        _reply(message, f"Player position with record: {ws}")
+        _reply(message, f"{ws}")
     if s != "":
-        _reply(message, f"В топе РК: {s}")
+        _reply(message, f"{s}(в топе РК)")
     if s == "" and ws == "":
-        _reply(message, "Player not found / no record counted\n\nИгрок не найден / ни один рекорд не засчитан")
+        _reply(message, "Игрок не найден / ни один рекорд не засчитан")
 
 @bot.message_handler(commands=['fullsort'])
 @admin_only
 @locked
+@_admin_snapshot
 def full_sort_command(message):
     global world
 
@@ -3938,11 +4041,11 @@ def full_sort_command(message):
     world = sort_list(world)
     msg = "Топ отсортирован"
     _reply(message, f"{msg}")
-    log(msg)
 
 @bot.message_handler(commands=['to_world', 'toworld'])
 @admin_only
 @locked
+@_admin_snapshot
 def to_world_command(message):
     global world
     args = message.text.split()[1:]
@@ -3968,12 +4071,12 @@ def to_world_command(message):
 
     msg = f"Игрок {player['player']} теперь не относится к РК"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 
 @bot.message_handler(commands=['to_rc', 'torc'])
 @admin_only
 @locked
+@_admin_snapshot
 def to_rc_command(message):
     global world
     args = message.text.split()[1:]
@@ -3999,7 +4102,6 @@ def to_rc_command(message):
 
     msg = f"Игрок {player['player']} теперь относится к РК"
     _reply(message, f"{msg}✅")
-    log(msg)
 
 
 # Команды для реквестов
@@ -4011,7 +4113,7 @@ def req_command(message):
     chat_id = message.chat.id
 
     request_states[chat_id] = 'waiting_for_request'
-    bot.send_message(chat_id, "Please type your request:\n\nПожалуйста, введите ваш реквест:")
+    bot.send_message(chat_id, "Пожалуйста, введите ваш реквест:")
 
 @bot.message_handler(func=lambda message: request_states.get(message.chat.id) == 'waiting_for_request')
 def handle_request_input(message):
@@ -4025,14 +4127,14 @@ def handle_request_input(message):
         file.write(f"{name} ({user_id}): {request_text}\n")
 
     del request_states[chat_id]
-    _reply(message, "Request is made\n\nРекорд предложен")
+    _reply(message, "Рекорд предложен")
 
 @bot.message_handler(content_types=['photo', 'video', 'document', 'sticker', 'audio'],
                     func=lambda message: request_states.get(message.chat.id) == 'waiting_for_request')
 def handle_invalid_input(message):
     chat_id = message.chat.id
     del request_states[chat_id]
-    _reply(message, "Request must be text. Try again\n\nРеквест должен быть текстовым сообщением. Попробуйте снова")
+    _reply(message, "Реквест должен быть текстовым сообщением. Если нужно прикрепить скрин прохождения, укажите ссылку на него.")
 
 @bot.message_handler(commands=['req_reset', 'reqreset'])
 @admin_only
