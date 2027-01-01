@@ -1,0 +1,9 @@
+SET_NAME = "Mobile board"
+SET_NAME_RU = "Мобильный топ"
+LEVELS_NUM = 300
+POINTS_LIMIT = 250
+MOBILE_MSG = True
+CHALLENGE_MSG = ''
+MISSING_ACHIEVEMENTS_JSON_URL = ["https://raw.githubusercontent.com/ksojeweu/gd-rating/main/mobile/cbd/missing_achievements.json"]
+MISSING_PLAYERS_JSON_URL = ["https://raw.githubusercontent.com/ksojeweu/gd-rating/main/mobile/cbd/missing_players.json"]
+VIDEOS_JSON_URL = ""

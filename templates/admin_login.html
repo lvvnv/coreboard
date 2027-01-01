@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav_admin', g.lang) }}{% endblock %}
+{% block content %}
+<h1>{{ t('nav_admin', g.lang) }}</h1>
+
+<p>{{ t('admin_login_prompt', g.lang) }}</p>
+
+<script src="https://telegram.org/js/telegram-widget.js?22"></script>
+
+<telegram-login
+    data-bot-username="{{ bot_username }}"
+    size="large"
+    request_access="write"
+    userpic="false"
+    data-onauth="onTelegramAuth(user)">
+</telegram-login>
+
+<script>
+function onTelegramAuth(user) {
+    fetch('{{ url_for('admin_login') }}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(user)
+    }).then(async (r) => {
+        const json = await r.json();
+        if (r.ok) {
+            window.location.href = '{{ url_for('admin') }}';
+        } else {
+            alert((json && json.error) || 'Ошибка входа');
+        }
+    });
+}
+</script>
+
+<p><a href="{{ url_for('index') }}">{{ t('admin_back_home', g.lang) }}</a></p>
+{% if dev_login_enabled %}
+<p><a href="{{ url_for('dev_login') }}">Dev login (enter Telegram ID directly)</a></p>
+{% endif %}
+{% endblock %}

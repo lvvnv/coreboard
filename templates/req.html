@@ -1,17 +1,17 @@
 ﻿{% extends "base.html" %}
-{% block title %}Make your request {{ label }}{% endblock %}
+{% block title %}{{ t('nav_make_request', g.lang) }}{% endblock %}
 {% block content %}
-<h1>Make your request</h1>
-<p>For example: Tidal Wave 95% Zoink (youtube link)</p>
+<h1>{{ t('nav_make_request', g.lang) }}</h1>
+<p>{{ t('req_desc', g.lang) }}</p>
 {% if done %}
-<p>Request is made</p>
+<p>{{ t('req_done', g.lang) }}</p>
 {% else %}
 {% if prompt %}<p>{{ prompt_text }}</p>{% endif %}
 <form method="post">
-<p><label>Name<br><input type="text" name="name" value="{{ name }}" maxlength="50"></label></p>
-<p><label>Request<br><input type="text" name="text" maxlength="500" size="50"></label></p>
+<p><label>{{ t('req_name_label', g.lang) }}<br><input type="text" name="name" value="{{ name }}" maxlength="50"></label></p>
+<p><label>{{ t('req_request_label', g.lang) }}<br><input type="text" name="text" maxlength="500" size="50"></label></p>
 <p class="hp"><label>Leave empty<input type="text" name="website_url" tabindex="-1" autocomplete="off"></label></p>
-<p><button type="submit">Send</button></p>
+<p><button type="submit">{{ t('req_send', g.lang) }}</button></p>
 </form>
 {% endif %}
 {% endblock %}

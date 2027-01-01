@@ -1,25 +1,25 @@
 ﻿{% extends "base.html" %}
-{% block title %}Search — {{ label }}{% endblock %}
+{% block title %}{{ t('search_title', g.lang) }} — {{ label }}{% endblock %}
 {% block content %}
-<h1>Search</h1>
-<p>Search among players and levels in {{ label }}</p>
+<h1>{{ t('search_title', g.lang) }}</h1>
+<p>{{ t('search_desc', g.lang, label=label) }}</p>
 <form method="get">
 <input type="text" name="q" value="{{ q }}" placeholder="Player or level" size="40">
-<button type="submit">Find</button>
+<button type="submit">{{ t('search_button', g.lang) }}</button>
 </form>
 {% if q %}
-<h2>Players</h2>
+<h2>{{ t('search_players', g.lang) }}</h2>
 {% if players %}
-{% if truncated %}<p>Showing first {{ players|length }}.</p>{% endif %}
+{% if truncated %}<p>{{ t('search_showing', g.lang, count=players|length) }}</p>{% endif %}
 <ul>
 {% for p in players %}
 <li><a href="{{ url_for('world_player', set_name=set_name, name=p.id) }}">{{ p.name }}</a> (world, {{ p.rank }})</li>
 {% endfor %}
 </ul>
 {% else %}
-<p>No players found.</p>
+<p>{{ t('search_no_players', g.lang) }}</p>
 {% endif %}
-<h2>Levels</h2>
+<h2>{{ t('search_levels', g.lang) }}</h2>
 {% if levels_hits %}
 <ul>
 {% for l in levels_hits %}
@@ -27,7 +27,7 @@
 {% endfor %}
 </ul>
 {% else %}
-<p>No levels found.</p>
+<p>{{ t('search_no_levels', g.lang) }}</p>
 {% endif %}
 {% endif %}
 {% endblock %}

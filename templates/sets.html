@@ -3,27 +3,27 @@
 {% block content %}
 <h1>CoreBoard</h1>
 <ul>
-<li><strong>Board</strong> — Board with points and records for every player.</li>
-<li><strong>Boards by country</strong> — per-country boards.</li>
-<li><strong>Levels</strong> — every level that is counted in the board</li>
-<li><strong>Calculate new records</strong> — check a player's future place with hypothetical new records.</li>
-<li><strong>Calculate new player</strong> — check where a new player would land.</li>
-<li><strong>Search</strong> — search among players and levels in the selected board.</li>
-<li><strong><a href="{{ url_for('req') }}">Make your request</a></strong> — propose a record for any board or improvement for the website or rules.</li>
-<li><strong><a href="{{ url_for('rules') }}">Rules</a></strong> — how points are calculated, and which records count on each board.</li>
+<li><strong>{{ t('nav_board', g.lang) }}</strong> — {{ t('sets_desc_board', g.lang) }}</li>
+<li><strong>{{ t('nav_country', g.lang) }}</strong> — {{ t('sets_desc_country', g.lang) }}</li>
+<li><strong>{{ t('nav_levels', g.lang) }}</strong> — {{ t('sets_desc_levels', g.lang) }}</li>
+<li><strong>{{ t('nav_try', g.lang) }}</strong> — {{ t('sets_desc_try', g.lang) }}</li>
+<li><strong>{{ t('nav_trynew', g.lang) }}</strong> — {{ t('sets_desc_trynew', g.lang) }}</li>
+<li><strong>{{ t('search_title', g.lang) }}</strong> — {{ t('sets_desc_search', g.lang) }}</li>
+<li><strong><a href="{{ url_for('req') }}">{{ t('nav_make_request', g.lang) }}</a></strong> — {{ t('sets_req', g.lang) }}</li>
+<li><strong><a href="{{ url_for('rules') }}">{{ t('nav_rules', g.lang) }}</a></strong> — {{ t('sets_rules', g.lang) }}</li>
 </ul>
-<p>Pick a board below to start.</p>
+<p>{{ t('sets_pick', g.lang) }}</p>
 <div class="cards">
 {% for c in cards %}
 <div class="card">
 <h2>{{ c.label }}</h2>
 <p>
-<a href="{{ url_for('board', set_name=c.name) }}">Board</a> ·
-<a href="{{ url_for('country', set_name=c.name) }}">Boards by country</a> ·
-<a href="{{ url_for('levels', set_name=c.name) }}">Levels</a> ·
-<a href="{{ url_for('try', set_name=c.name) }}">Calculate new records</a> ·
-<a href="{{ url_for('trynew', set_name=c.name) }}">Calculate new player</a> ·
-<a href="{{ url_for('search', set_name=c.name) }}">Search</a>
+<a href="{{ url_for('board', set_name=c.name) }}">{{ t('nav_board', g.lang) }}</a> ·
+<a href="{{ url_for('country', set_name=c.name) }}">{{ t('nav_country', g.lang) }}</a> ·
+<a href="{{ url_for('levels', set_name=c.name) }}">{{ t('nav_levels', g.lang) }}</a> ·
+<a href="{{ url_for('try', set_name=c.name) }}">{{ t('nav_try', g.lang) }}</a> ·
+<a href="{{ url_for('trynew', set_name=c.name) }}">{{ t('nav_trynew', g.lang) }}</a> ·
+<a href="{{ url_for('search', set_name=c.name) }}">{{ t('search_title', g.lang) }}</a>
 </p>
 </div>
 {% endfor %}

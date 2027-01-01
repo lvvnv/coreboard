@@ -2,6 +2,6 @@
 {% block title %}Not found{% endblock %}
 {% block content %}
 <h1>Not found</h1>
-<p>No such page, board or player.</p>
-<p><a href="{{ url_for('index') }}">To the boards list</a></p>
+<p>{{ t('err404_desc', g.lang) }}</p>
+<p><a href="{{ url_for('index') }}">{{ t('err404_link', g.lang) }}</a></p>
 {% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Dev login{% endblock %}
+{% block content %}
+<h1>Dev login</h1>
+
+<p>Enter your Telegram user ID to log in as an admin (development only).</p>
+
+<form method="post">
+<label for="tg_id">Telegram ID:</label>
+<input type="number" name="tg_id" id="tg_id" required>
+<button type="submit">Log in</button>
+</form>
+
+<p><a href="{{ url_for('index') }}">На главную</a></p>
+{% endblock %}
