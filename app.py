@@ -204,55 +204,59 @@ def _get_country_info_uncached(query: str) -> dict:
 
 
 commands_message = '''
-Важные команды:
-/help - показать команды
-/backup - сделать бэкап
-/add Player, Record, [Link], Record2, [Link2] - внести рекорды игроку и сделать сообщение
-/vadd Player, Level, [Link] - то же самое, но с текстом о верификации
-/repost Player, Level 60% > 80% - заново написать пост (база не меняется)
-/newadd Player, Level, [Link] - добавить нового игрока с рекордом
-/add -v -n Player, Level - флаги: -v верификация, -n новый игрок
-/add Player, Level1, -v Level2 - верификацией будет только Level2
-/addlink Player, Record, Link - добавить ссылку к существующему рекорду
-/delete Player, Record, Record2 - удалить несколько рекордов у игрока
-/deletelink Player, Record - удалить ссылку с рекорда
+Рекорды
+/add Player, Level, [Link], Level2, [Link2] - внести рекорды
+/add -n Player, [Страна], Level, [Link] - новый игрок
+/repost (/rp) Player, Level 60% > 80% - переписать пост; со стрелкой меняет базу, в том числе понижает: 80% > 60%
+/addlink Player, Level, Link - добавить ссылку
+/delete Player, Level, Level2 - удалить рекорды
+/deletelink Player, Level - удалить ссылку
 
-Автокоманды:
-/autoadd - добавить новые рекорды из репозитория
-/autoaddplayers - добавить новых игроков из репозитория
-/autodeleteplayers - удалить игроков с очками выше лимита
-/autoaddlinks - добавить ссылки на видео
+Флаги
+Пишутся в /add и /repost. Сразу после команды - на все уровни. -v, -f, -frc, -fom можно и перед одним уровнем: /add Player, Level1, -f Level2
+-v нельзя вместе с -f, -frc, -fom
+-v  верификация
+-n  новый игрок
+-rc  в топ РК (repost, add -n)
+-f  первый в мире
+-frc  первый в РК
+-fom  первый на телефоне (мобильный топ)
 
-Команды для уровней:
-/levels - вывести вcе уровни
-/level 228 - вывести уровень номер 228
-/level Silent Aeternus - вывести уровень Silent Aeternus
-/lp (/levelpercent) 110 90 60 - установить уровню 110 эндинг процент 90, лист процент 60
-/leveladd 228 Silent Aeternus - добавить уровень Silent Aeternus на позицию 228
-/leveldelete 228 - удалить уровень номер 228
-/levelmove 228 239 - перенести уровень номер 228 на позицию 239
-/levelrename 228 Silent Aeternus - переименовать уровень с позиции 228 в Silent Aeternus
-/splevels - вывести приравненные уровни
-/spleveladd The Human Limit, GRIEF - приравнять приравненный уровень The Human Limit к уровню GRIEF
-/splevelmove The Human Limit, GRIEF - перепривязать приравненный уровень The Human Limit к уровню GRIEF
-/splevelrename The Human Limit, The Human Limit v2 - переименовать приравненный уровень
-/spleveldelete The Human Limit - удалить из списка приравненных уровень The Human Limit
-/fullsort - отсортировать все топы после изменений в листе
-
-Команды для топов игроков:
-/sa Player - добавить в топ игрока
-/sa Player, Россия - добавить игрока с страной Россия
-/sc Player, Россия - поставить игроку страну Россия
-/sd Player - убрать из топа игрока
-/sr Player, Player2 - переименовать игрока в Player2
+Игроки
+/sa Player, [Страна] - добавить
+/sc Player, Страна - сменить страну
+/sr Player, Player2 - переименовать
+/sd Player - удалить
+/torc Player, /toworld Player - в РК / из РК
 /sort - отсортировать топ
-/torc Player - добавить игрока в топ РК
-/toworld Player - убрать игрока из топа РК
 
-Команды для предложки:
-/req - предложить рекорд
-/reqview - просмотреть предложку
-/reqreset - очистить предложку
+Уровни
+/levels - все уровни
+/level 228 (или название) - один уровень
+/leveladd 228 Name - добавить
+/leveldelete 228 - удалить
+/levelmove 228 239 - переместить
+/levelrename 228 Name - переименовать
+/lp 110 90 60 - эндинг и лист %
+/fullsort - пересортировать все топы
+
+Приравненные
+/splevels - список
+/spleveladd Sp, Level - добавить
+/splevelmove Sp, Level - перепривязать
+/splevelrename Sp, Sp2 - переименовать
+/spleveldelete Sp - удалить
+
+Авто
+/autoadd - рекорды из репозитория
+/autoaddplayers - игроки из репозитория
+/autodeleteplayers - удалить превысивших лимит
+/autoaddlinks - ссылки на видео
+
+Прочее
+/req, /reqview, /reqreset - предложка
+/backup - бэкап
+/help - эта справка
 '''
 
 user_message = '''
@@ -2329,10 +2333,10 @@ def _join_achievements(parts):
         return texts[0]
     return ', '.join(texts[:-1]) + AND_WORD[parts[0][0] in EN_VERBS] + texts[-1]
 
-EN_VERBS = ('has beaten', 'has verified', 'got')
+EN_VERBS = ('has beaten', 'has verified', 'got', 'now has')
 AND_WORD = {True: ' and ', False: ' и '}
 
-def full_rc_msg(rc_top, player, index, record, past_place='_', yt_link='', verify=False, new_player=False, records=None):
+def full_rc_msg(rc_top, player, index, record, past_place='_', yt_link='', verify=False, new_player=False, records=None, lowered=(), firsts=(), world_firsts=(), mobile_firsts=()):
     country_info = get_country_info(player['country'])
     player_name = player['player']
     mobile = ""
@@ -2350,18 +2354,21 @@ def full_rc_msg(rc_top, player, index, record, past_place='_', yt_link='', verif
     parts = []
     for name, verified in records:
         level_part, percent_value = _split_level_and_percent(name)
+        top_place = "на телефоне" if name in mobile_firsts else "в мире" if name in world_firsts else ""
+        where = [text for text in (top_place, "в РК" if name in firsts else "") if text]
+        first = f" (первым {' и '.join(where)})" if where else ""
         if percent_value is not None:
-            parts.append(("ставит", f"{percent_value:g}% на топ-{find_level_place(level_part)} {mobile_prog}демоне {level_part}"))
+            verb = "теперь имеет" if name in lowered else "ставит"
+            parts.append((verb, f"{percent_value:g}% на топ-{find_level_place(level_part)} {mobile_prog}демоне {level_part}{first}"))
         else:
             verb = "верифицирует" if verified else "проходит"
-            parts.append((verb, f"топ-{find_level_place(name)} {mobile}{challenge} {name}"))
+            parts.append((verb, f"топ-{find_level_place(name)} {mobile}{challenge} {name}{first}"))
     s = f"{country_info['flag']}{player_name} {_join_achievements(parts)}"
-    if len(parts) > 1:
-        s += " —"
     if new_player:
         s += f" и встаёт в топ на {index+1} место"
     elif past_place != index+1:
-        s += f" и поднимается c {past_place} на {index+1} место"
+        move = "опускается" if past_place < index+1 else "поднимается"
+        s += f" и {move} c {past_place} на {index+1} место"
     else:
         s += f" и остается на {index+1} месте"
     points = compare_row(player)
@@ -2382,7 +2389,7 @@ def full_rc_msg(rc_top, player, index, record, past_place='_', yt_link='', verif
     s += "\n\n@rcgdrating"
     return s
 
-def full_en_msg(player, index, record, past_place='_', yt_link='', verify=False, new_player=False, records=None):
+def full_en_msg(player, index, record, past_place='_', yt_link='', verify=False, new_player=False, records=None, lowered=(), world_firsts=(), mobile_firsts=()):
     country_info = get_country_info(player['country'])
     player_name = player['player']
     mobile = ""
@@ -2398,17 +2405,28 @@ def full_en_msg(player, index, record, past_place='_', yt_link='', verify=False,
     parts = []
     for name, verified in records:
         level_part, percent_value = _split_level_and_percent(name)
+        if name in mobile_firsts:
+            first = " as the first mobile victor"
+        else:
+            first = " as the first victor" if name in world_firsts else ""
         if percent_value is not None:
-            parts.append(("got", f"{percent_value:g}% on {level_part} (#{find_level_place(level_part)} {mobile}{challenge})"))
+            verb = "now has" if name in lowered else "got"
+            parts.append((verb, f"{percent_value:g}% on {level_part} (#{find_level_place(level_part)} {mobile}{challenge}){first}"))
         else:
             verb = "has verified" if verified else "has beaten"
-            parts.append((verb, f"{name} (#{find_level_place(name)} {mobile}{challenge})"))
+            parts.append((verb, f"{name} (#{find_level_place(name)} {mobile}{challenge}){first}"))
     s = f"{country_info['flag']}{player_name} {_join_achievements(parts)}."
-    s += f" Following that achievement the player "
+    many = len(parts) > 1
+    if lowered:
+        reason = "these changes" if many else "this change"
+    else:
+        reason = "those achievements" if many else "that achievement"
+    s += f" Following {reason} the player "
     if new_player:
         s += f"ranks up to #{index+1}"
     elif past_place != index+1:
-        s += f"ranks up from #{past_place} to #{index+1}"
+        move = "ranks down" if past_place < index+1 else "ranks up"
+        s += f"{move} from #{past_place} to #{index+1}"
     else:
         s += f"still stays at #{index+1}"
     points = compare_row(player)
@@ -2654,7 +2672,7 @@ def _fulladd_one(player_name, record):
     return ('added', (new_index, changed_player, record, index + 1), new_world)
 
 
-@bot.message_handler(commands=['fulladd', 'post', 'add', 'vadd', 'newadd'])
+@bot.message_handler(commands=['fulladd', 'post', 'add'])
 @admin_only
 @locked
 @_admin_snapshot
@@ -2669,24 +2687,40 @@ def full_add_command(message):
     """
     global world
 
-    # Какая команда вызвана: "/vadd@MyBot ..." -> "vadd"
-    command_name = message.text.split()[0][1:].split('@')[0].lower()
     args = message.text.split()[1:]
 
     # Флаги стоят сразу после команды: -v верификация, -n новый игрок
     flags = ''
-    while args and args[0].lower() in ('-v', '-n', '-vn', '-nv'):
-        flags += args.pop(0)[1:].lower()
-    verify = 'v' in flags or command_name == 'vadd'
-    new_player = 'n' in flags or command_name == 'newadd'
+    to_rc = False
+    frc = False
+    f = False
+    fom = False
+    while args and args[0].lower() in ('-v', '-n', '-vn', '-nv', '-rc', '-frc', '-f', '-fom'):
+        flag = args.pop(0)[1:].lower()
+        if flag == 'rc':
+            to_rc = True
+        elif flag == 'frc':
+            frc = True
+        elif flag == 'f':
+            f = True
+        elif flag == 'fom':
+            fom = True
+        else:
+            flags += flag
+    verify = 'v' in flags
+    new_player = 'n' in flags
+
+    if to_rc and not new_player:
+        _reply(message, "Флаг -rc только для нового игрока, для остальных есть /torc 🚫")
+        return
 
     if not args:
         _reply(message, "Напишите команду в правильном формате!")
         return
 
     command = ' '.join(args)
-    # Чтобы "Level1 -v Level2" работало и без запятой перед -v
-    command = re.sub(r',?\s+-v\s+', ', -v ', command, flags=re.IGNORECASE)
+    # Чтобы "Level1 -v Level2" работало и без запятой перед -v / -frc
+    command = re.sub(r',?\s+((?:-(?:v|frc|fom|f)\s+)+)', r', \1', command, flags=re.IGNORECASE)
     arr = command.split(',')
 
     if len(arr) < 2:
@@ -2705,20 +2739,47 @@ def full_add_command(message):
     # Parse parts into (record, yt_link, verified) triples.
     # A part containing "/" after a record is treated as that record's link.
     records = []
+    firsts = set()  # рекорды с пометкой "первым в РК"
+    world_firsts = set()  # first victor / "первым в мире"
+    mobile_firsts = set()  # first mobile victor / "первым на телефоне"
     i = 0
     while i < len(parts):
-        part = parts[i]
-        verified = verify  # True, если -v стоит перед ником или это /vadd
-        if part.lower().startswith('-v '):
-            verified = True
-            part = part[3:].strip()
+        part, inline = _split_record_flags(parts[i])
+        verified = verify or 'v' in inline  # -v перед ником или перед уровнем
         record = normalize_record(part)
+        if frc or 'frc' in inline:
+            firsts.add(record)
+        if f or 'f' in inline:
+            world_firsts.add(record)
+        if fom or 'fom' in inline:
+            mobile_firsts.add(record)
         i += 1
         yt_link = ''
         if i < len(parts) and '/' in parts[i]:
             yt_link = parts[i]
             i += 1
         records.append((record, yt_link, verified))
+
+    # Необязательная страна нового игрока: /add -n Player, Россия, Level, [Link]
+    country = None
+    if new_player and len(parts) > 1:
+        first = _split_record_flags(parts[0])[0]
+        if find_level_place(_record_base(normalize_record(first))) >= levels_num:
+            info = get_country_info(first)
+            if not info['flag']:
+                _reply(message, f"{first}: не найден ни такой уровень, ни такая страна 🚫")
+                return
+            country = info['russian_name']
+            records = records[1:]
+
+    # Верификация и так первое прохождение, пометки "первый" с ней не ставятся
+    if any(v and r in firsts | world_firsts | mobile_firsts for r, _, v in records):
+        _reply(message, "-v нельзя вместе с -f, -frc и -fom 🚫")
+        return
+
+    if mobile_firsts and not MOBILE_MSG:
+        _reply(message, "-fom только для мобильного топа, не учитывается")
+        mobile_firsts.clear()
 
     if new_player:
         existing = world.loc[world['player'].str.lower() == player_name.lower()]
@@ -2727,6 +2788,8 @@ def full_add_command(message):
             if any(row[f'level{i}'] != no_level for i in range(1, RECORDS_NUM + 1)):
                 _reply(message, "У игрока уже есть рекорды, используйте /add 🚫")
                 return
+            if country:
+                world.loc[existing.index[0], 'country'] = country
         else:
             if all(find_level_place(_record_base(r)) >= levels_num for r, _, _ in records):
                 _reply(message, "Уровень не найден! 🚫")
@@ -2734,10 +2797,19 @@ def full_add_command(message):
             new_id = int(world['id'].max()) + 1 if world['id'].notna().any() else 1
             world.loc[len(world)] = (
                 [player_name] + [no_level] * RECORDS_NUM
-                + ['Unknown', len(world) + 1, '', new_id]
+                + [country or 'Unknown', len(world) + 1, '', new_id]
             )
 
+        # Чтобы /c сразу видел игрока, даже если такого написания еще не было
+        if country:
+            key = country_canonical.setdefault(country, country)
+            country_variants.setdefault(key, set()).add(country)
+
     added_world, found_world = False, False
+
+    # До расчета мест и постов, чтобы сразу вышел и пост для РК
+    if to_rc:
+        world.loc[world['player'].str.lower() == player_name.lower(), 'in_rc'] = 'Yes'
 
     world_matches = world.loc[world['player'].str.lower() == player_name.lower()]
     if not world_matches.empty:
@@ -2753,6 +2825,9 @@ def full_add_command(message):
         if is_rc:
             rc_subset = world[world.get('in_rc', '') == 'Yes']
             rc_past_place = int(rc_subset.index.get_loc(world_index)) + 1
+
+        if firsts and not is_rc:
+            _reply(message, "Игрок не в РК, -frc не учитывается")
 
         new_player = new_player or compare_row(player) > UNRANKED_POINTS
         done = []   # (рекорд, верификация) для общего поста
@@ -2805,6 +2880,9 @@ def full_add_command(message):
                     yt_link='\n'.join(links),
                     new_player=new_player,
                     records=done,
+                    firsts=firsts,
+                    world_firsts=world_firsts,
+                    mobile_firsts=mobile_firsts,
                 )
                 _reply(message, s)
 
@@ -2816,6 +2894,8 @@ def full_add_command(message):
                 yt_link='\n'.join(links),
                 new_player=new_player,
                 records=done,
+                world_firsts=world_firsts,
+                mobile_firsts=mobile_firsts,
             )
             _reply(message, s)
 
@@ -2824,7 +2904,18 @@ def full_add_command(message):
         return
 
 
-def _parse_record_parts(parts, verify):
+def _split_record_flags(part):
+    """"-v -frc Level" -> ("Level", {"v", "frc"})"""
+    flags = set()
+    while True:
+        match = re.match(r'-(v|frc|fom|f)\s+', part, flags=re.IGNORECASE)
+        if not match:
+            return part.strip(), flags
+        flags.add(match[1].lower())
+        part = part[match.end():]
+
+
+def _parse_record_parts(parts, verify, frc=False, firsts=None, f=False, world_firsts=None, fom=False, mobile_firsts=None):
     """[части сообщения] -> [(рекорд, ссылка, верификация)]"""
     result = []
     for part in parts:
@@ -2832,13 +2923,23 @@ def _parse_record_parts(parts, verify):
             record, _, verified = result[-1]
             result[-1] = (record, part, verified)
             continue
-        verified = verify
-        if part.lower().startswith('-v '):
-            verified = True
-            part = part[3:].strip()
+        part, inline = _split_record_flags(part)
+        verified = verify or 'v' in inline
+        if firsts is not None and (frc or 'frc' in inline):
+            firsts.add(part)
+        if world_firsts is not None and (f or 'f' in inline):
+            world_firsts.add(part)
+        if mobile_firsts is not None and (fom or 'fom' in inline):
+            mobile_firsts.add(part)
         if part:
             result.append((part, '', verified))
     return result
+
+
+def _drop_full_percent(record):
+    """"Level 100%" -> "Level": иначе полное прохождение не засчитывается."""
+    level_part, percent = _split_level_and_percent(record)
+    return level_part if percent == 100 and level_part else record
 
 
 def _board_with(index, records):
@@ -2864,17 +2965,34 @@ def _rc_position(board, index):
 def repost_command(message):
     """/repost Player, что было > что стало
     /repost Player, Level 60% > 80%
+    /repost Player, Level 80% > 60%  (понижение; "Level > 60%" тоже можно)
     /repost Player, Level1 60%, Level2 > Level1 80%, Level3
-    Только пишет пост, топ и базу не меняет."""
+    Пост пишется так, будто было то, что слева, а стало то, что справа.
+    Со стрелкой топ и база меняются, если у игрока записано не то, что справа.
+    Без стрелки только пишет пост."""
     global world
 
     usage = "Формат: /repost Player, Level 60% > 80%"
     args = message.text.split()[1:]
     flags = ''
-    while args and args[0].lower() in ('-v', '-n', '-vn', '-nv'):
-        flags += args.pop(0)[1:].lower()
+    frc = False
+    to_rc = False
+    f = False
+    fom = False
+    while args and args[0].lower() in ('-v', '-n', '-vn', '-nv', '-frc', '-rc', '-f', '-fom'):
+        flag = args.pop(0)[1:].lower()
+        if flag == 'frc':
+            frc = True
+        elif flag == 'rc':
+            to_rc = True
+        elif flag == 'f':
+            f = True
+        elif flag == 'fom':
+            fom = True
+        else:
+            flags += flag
 
-    command = re.sub(r',?\s+-v\s+', ', -v ', ' '.join(args), flags=re.IGNORECASE)
+    command = re.sub(r',?\s+((?:-(?:v|frc|fom|f)\s+)+)', r', \1', ' '.join(args), flags=re.IGNORECASE)
     left, arrow, right = command.partition('>')
     left = [x.strip() for x in left.split(',') if x.strip()]
     right = [x.strip() for x in right.split(',') if x.strip()]
@@ -2892,23 +3010,48 @@ def repost_command(message):
         return
     index = matches.index[0]
 
-    old = [normalize_record(x) for x in left[1:]]
+    old = [_drop_full_percent(normalize_record(x)) for x in left[1:]]
     new = []
-    for i, (record, link, verified) in enumerate(_parse_record_parts(right, 'v' in flags)):
+    raw_firsts, firsts = set(), set()
+    raw_world_firsts, world_firsts = set(), set()
+    raw_mobile_firsts, mobile_firsts = set(), set()
+    parsed = _parse_record_parts(right, 'v' in flags, frc, raw_firsts, f, raw_world_firsts,
+                                 fom, raw_mobile_firsts)
+    for i, (record, link, verified) in enumerate(parsed):
+        is_first = record in raw_firsts
+        is_world_first = record in raw_world_firsts
+        is_mobile_first = record in raw_mobile_firsts
         # "80%" без названия: берём уровень из левой части
         if re.fullmatch(r'\d+([.]\d+)?%', record):
             if not old:
                 _reply(message, usage)
                 return
             record = f"{_record_level_part(old[min(i, len(old) - 1)])} {record}"
-        record = normalize_record(record)
+        record = _drop_full_percent(normalize_record(record))
         if find_level_place(record) >= levels_num:
             _reply(message, f"Уровень {record} не найден или процент слишком мал! 🚫")
             return
         new.append((record, link, verified))
+        if is_first:
+            firsts.add(record)
+        if is_world_first:
+            world_firsts.add(record)
+        if is_mobile_first:
+            mobile_firsts.add(record)
     if not new:
         _reply(message, usage)
         return
+    if any(v and r in firsts | world_firsts | mobile_firsts for r, _, v in new):
+        _reply(message, "-v нельзя вместе с -f, -frc и -fom 🚫")
+        return
+    if mobile_firsts and not MOBILE_MSG:
+        _reply(message, "-fom только для мобильного топа, не учитывается")
+        mobile_firsts.clear()
+
+    # -rc: добавляем в РК до расчета топов, после всех проверок команды
+    added_to_rc = to_rc and str(world.loc[index, 'in_rc']).lower() != 'yes'
+    if added_to_rc:
+        world.loc[index, 'in_rc'] = 'Yes'
 
     row = _normalize_player_records(world.loc[index], RECORDS_NUM)
     current = [row[f'level{i}'] for i in range(1, RECORDS_NUM + 1) if row[f'level{i}'] != no_level]
@@ -2916,28 +3059,45 @@ def repost_command(message):
     new_levels = {level_of(r) for r, _, _ in new}
     old_levels = {level_of(r) for r in old}
 
-    current_bases = [_record_base(r).lower() for r in current]
-    missing = [r for r, _, _ in new if r.lower() not in current_bases]
-    if missing:
-        _reply(message, f"Внимание: в базе нет {', '.join(missing)}. Пост посчитан так, будто есть, база не изменена")
+    # Если ссылку не написали в команде, берём её из базы ("уровень|ссылка")
+    saved = {_record_base(r).lower(): r.split('|', 1)[1] for r in current if '|' in str(r)}
+    new = [(r, link or saved.get(r.lower(), ''), v) for r, link, v in new]
 
     before, before_index = _board_with(
         index, [r for r in current if level_of(r) not in new_levels | old_levels] + old)
     after, after_index = _board_with(
-        index, [r for r in current if level_of(r) not in new_levels] + [r for r, _, _ in new])
+        index, [r for r in current if level_of(r) not in new_levels | old_levels]
+        + [f"{r}|{link}" if link else r for r, link, _ in new])
 
-    # Если ссылку не написали в команде, берём её из базы ("уровень|ссылка")
-    saved = {_record_base(r).lower(): r.split('|', 1)[1] for r in current if '|' in str(r)}
-    new = [(r, link or saved.get(r.lower(), ''), v) for r, link, v in new]
+    current_bases = {_record_base(r).lower() for r in current}
+    after_bases = {_record_base(str(after.loc[after_index, f'level{i}'])).lower()
+                   for i in range(1, RECORDS_NUM + 1)} - {no_level.lower()}
+    changed = bool(arrow) and after_bases != current_bases
+    if not arrow:
+        missing = [r for r, _, _ in new if r.lower() not in current_bases]
+        if missing:
+            _reply(message, f"Внимание: в базе нет {', '.join(missing)}. Пост посчитан так, будто есть, база не изменена")
+
+    # Понижение: процент того же уровня стал меньше, чем был слева от ">"
+    percent_of = lambda r: _split_level_and_percent(_record_base(r))[1] or 100
+    old_percents = {level_of(r): percent_of(r) for r in old}
+    lowered = {r for r, _, _ in new
+               if percent_of(r) < old_percents.get(level_of(r), 0)}
 
     new.sort(key=lambda item: find_level_place(item[0]))
     done = [(record, verified) for record, _, verified in new]
     links = '\n'.join(link for _, link, _ in new if link)
     player = after.loc[after_index]
-    new_player = 'n' in flags or compare_row(before.loc[before_index]) > UNRANKED_POINTS
+    new_player = 'n' in flags or (
+        not lowered and compare_row(before.loc[before_index]) > UNRANKED_POINTS)
 
     real_world = world
     world = after  # функции постов берут соседей по топу из world
+    if changed:
+        _snapshot_db(db_path)
+        real_world = after  # изменение остаётся в топе
+    elif added_to_rc:
+        _snapshot_db(db_path)
     try:
         _reply(message, format_response(after_index, player, RECORDS_NUM))
         if str(player['in_rc']).lower() == 'yes':
@@ -2949,8 +3109,12 @@ def repost_command(message):
                 record=None,
                 past_place=_rc_position(before, before_index),
                 yt_link=links,
-                new_player=new_player,
+                new_player=new_player or added_to_rc,  # в РК он впервые
                 records=done,
+                lowered=lowered,
+                firsts=firsts,
+                world_firsts=world_firsts,
+                mobile_firsts=mobile_firsts,
             ))
         _reply(message, full_en_msg(
             player=player,
@@ -2960,6 +3124,9 @@ def repost_command(message):
             yt_link=links,
             new_player=new_player,
             records=done,
+            lowered=lowered,
+            world_firsts=world_firsts,
+            mobile_firsts=mobile_firsts,
         ))
     finally:
         world = real_world
