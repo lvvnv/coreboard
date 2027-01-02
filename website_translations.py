@@ -149,7 +149,7 @@ Records on levels not included in the lists may also be added when it becomes po
 
 Progress on a not-yet-verified level is removed from the player if their version of the level becomes outdated.
 
-Levels that do not meet Global Demonlist criteria for 2p levels are not counted in the ranking.
+Levels where 2 player mode carries most of the difficulty are not counted in the ranking.
 
 2.1 records on the levels that became significantly harder in 2.2 (Silent clubstep, SARY NEVER CLEAR (Optic Sunflow)) are counted separately.
 
@@ -305,7 +305,7 @@ T - эндинг процент на уровне
 
 Прогресс на еще не верифицированном уровне удаляется у игрока, если его версия уровня становится неактуальной.
 
-Уровни, не соответствующие критериям Global Demonlist о 2p уровнях не учитываются в рейтинге.
+Уровни, на которых 2п режим составляет большую часть сложности, не учитываются в рейтинге.
 
 На уровнях, значительно усложнившихся в 2.2 (Silent clubstep, SARY NEVER CLEAR (Optic Sunflow)) 2.1 рекорды считаются отдельно.
 
